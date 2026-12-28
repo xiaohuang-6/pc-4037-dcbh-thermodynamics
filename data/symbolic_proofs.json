@@ -1,0 +1,254 @@
+{
+  "all_zero_residual": true,
+  "checks": [
+    {
+      "detail": "Delta_c(d=0) = 18*pi^2",
+      "id": "SYM-01",
+      "residual": "0",
+      "topic": "Bryan-Norman virial overdensity EdS limit d->0",
+      "zero_residual": true
+    },
+    {
+      "detail": "d/dM, d/dmu, d/drho_m of T_vir/(mu*M_h^(2/3)*rho_m^(1/3)) vanish identically",
+      "id": "SYM-02",
+      "residual": "0",
+      "topic": "Virial temperature scaling T_vir ~ mu * M_h^(2/3) * (1+z)",
+      "zero_residual": true
+    },
+    {
+      "detail": "T_vir(M_min(T, z), z) == T",
+      "id": "SYM-03",
+      "residual": "0",
+      "topic": "Exact inversion of minimum atomic-cooling halo mass M_min(T_vir, z)",
+      "zero_residual": true
+    },
+    {
+      "detail": "delta_c = (3/5)*(3*pi/2)^(2/3) = 1.6864701998...",
+      "id": "SYM-04",
+      "residual": "0",
+      "topic": "Einstein-de Sitter spherical collapse linear threshold at th=2*pi",
+      "zero_residual": true
+    },
+    {
+      "detail": "a^2 D'' + (3/2) a D' - (3/2) D == 0 for D(a) = a",
+      "id": "SYM-05",
+      "residual": "0",
+      "topic": "EdS linear growth ODE satisfied by growing mode D(a)=a",
+      "zero_residual": true
+    },
+    {
+      "detail": "a^2 D'' + (3/2) a D' - (3/2) D == 0 for D_-(a) = a^(-3/2)",
+      "id": "SYM-06",
+      "residual": "0",
+      "topic": "EdS linear growth ODE satisfied by decaying mode D_-(a)=a^(-3/2)",
+      "zero_residual": true
+    },
+    {
+      "detail": "(5/2) a^(-3/2) int_0^a ap^(3/2) dap == a",
+      "id": "SYM-07",
+      "residual": "0",
+      "topic": "Heath growth integral reduces to D(a)=a in EdS limit",
+      "zero_residual": true
+    },
+    {
+      "detail": "E'(a)/E(a) == -3*Om/(2*a^4*E(a)^2)",
+      "id": "SYM-08",
+      "residual": "0",
+      "topic": "Flat LCDM Hubble logarithmic derivative d ln E / da",
+      "zero_residual": true
+    },
+    {
+      "detail": "Exact cancellation of I(a) and I'(a) terms for arbitrary 0 < Om < 1",
+      "id": "SYM-09",
+      "residual": "0",
+      "topic": "Heath growth integral exactly solves flat-LCDM linear growth ODE",
+      "zero_residual": true
+    },
+    {
+      "detail": "W(0)=1, W'(0)=0, W''(0)=-1/5, W^(4)(0)=3/35",
+      "id": "SYM-10",
+      "residual": "0",
+      "topic": "Top-hat window W(x) Taylor expansion 1 - x^2/10 + x^4/280",
+      "zero_residual": true
+    },
+    {
+      "detail": "dW/dx == 3*((x^2-3)*sin(x)+3*x*cos(x))/x^4",
+      "id": "SYM-11",
+      "residual": "0",
+      "topic": "Exact derivative of spherical top-hat window W'(x)",
+      "zero_residual": true
+    },
+    {
+      "detail": "int_0^inf sqrt(2/pi)*exp(-nu^2/2) dnu == 1",
+      "id": "SYM-12",
+      "residual": "0",
+      "topic": "Press-Schechter mass fraction normalization",
+      "zero_residual": true
+    },
+    {
+      "detail": "A(0)=1/2 and f_ST(nu; p=0, q=1) == f_PS(nu)",
+      "id": "SYM-13",
+      "residual": "0",
+      "topic": "Sheth-Tormen reduces to Press-Schechter at (p=0, q=1, A=1/2)",
+      "zero_residual": true
+    },
+    {
+      "detail": "int_0^inf f_ST(nu; p=1/4, q) dnu == 1 identically for all q > 0",
+      "id": "SYM-14",
+      "residual": "0",
+      "topic": "Sheth-Tormen exact normalization integral at p=1/4",
+      "zero_residual": true
+    },
+    {
+      "detail": "Guarantees int (M/rho_m)(dn/dM) dM == int f(nu) dnu == 1",
+      "id": "SYM-15",
+      "residual": "0",
+      "topic": "HMF Jacobian equivalence d(dc/sigma)/dM == (dc/sigma)*d ln(sigma^-1)/dM",
+      "zero_residual": true
+    },
+    {
+      "detail": "M_J = (pi/6) rho (cs sqrt(pi/(G rho)))^3",
+      "id": "SYM-16",
+      "residual": "0",
+      "topic": "Exact Jeans mass formula M_J = (pi^(5/2)/6) * cs^3 / (G^(3/2) * rho^(1/2))",
+      "zero_residual": true
+    },
+    {
+      "detail": "M_J grows (suppressing fragmentation) iff gamma_eff > 4/3; isothermal gives -1/2",
+      "id": "SYM-17",
+      "residual": "0",
+      "topic": "Jeans mass density exponent d ln M_J / d ln rho = (3*gamma_eff - 4)/2",
+      "zero_residual": true
+    },
+    {
+      "detail": "M_BE / M_J ~ 0.4054 (independent of rho, T, mu, G)",
+      "id": "SYM-18",
+      "residual": "0",
+      "topic": "Dimensionless ratio M_BE / M_J = 6 * 1.182 / pi^(5/2)",
+      "zero_residual": true
+    },
+    {
+      "detail": "t_ff = sqrt(3/32) * (lambda_J / c_s)",
+      "id": "SYM-19",
+      "residual": "0",
+      "topic": "Ratio t_ff / t_J = sqrt(3/32)",
+      "zero_residual": true
+    },
+    {
+      "detail": "Mdot = m0 * c_s^3 / G scales strictly as T^(3/2) * mu^(-3/2)",
+      "id": "SYM-20",
+      "residual": "0",
+      "topic": "Isothermal Bondi/Shu accretion rate exponent d ln Mdot / d ln T = 3/2",
+      "zero_residual": true
+    },
+    {
+      "detail": "Isothermal atomic cooling lowers entropy by kB/(mu*mp) per e-fold of density",
+      "id": "SYM-21",
+      "residual": "0",
+      "topic": "Specific entropy loss rate during isothermal collapse ds/dln(rho) = -kB/(mu*mp)",
+      "zero_residual": true
+    },
+    {
+      "detail": "ds/dln(rho) == 0 for T = K * rho^(gamma-1)",
+      "id": "SYM-22",
+      "residual": "0",
+      "topic": "Adiabatic law T ~ rho^(gamma-1) conserves specific entropy identically",
+      "zero_residual": true
+    },
+    {
+      "detail": "Lambda == Gamma_comp => gamma_eff == 1 (isothermal equilibrium)",
+      "id": "SYM-23",
+      "residual": "0",
+      "topic": "Effective polytropic index equals 1 when cooling balances compressional heating",
+      "zero_residual": true
+    },
+    {
+      "detail": "Factor (3/2)*(2/3) = 1 exactly at fixed redshift",
+      "id": "SYM-24",
+      "residual": "0",
+      "topic": "Dynamical heating rate Gamma_dyn = (kB T_vir / (mu mp)) * (Mdot_h / M_h)",
+      "zero_residual": true
+    },
+    {
+      "detail": "x_H2^eq = [k1*xe*nH / (kLW*fsh + kcd*nH)] * [k2*nH / (k2*nH + kHm)]",
+      "id": "SYM-25",
+      "residual": "0",
+      "topic": "Exact H- catalytic QSSA equilibrium fraction x_H2^eq",
+      "zero_residual": true
+    },
+    {
+      "detail": "Exact rational trade-off separating H2-cooled vs atomic-cooling collapse",
+      "id": "SYM-26",
+      "residual": "0",
+      "topic": "Critical curve k_LW(k_H-) hyperbola in (k_LW, k_H-) plane",
+      "zero_residual": true
+    },
+    {
+      "detail": "Soft spectra (high k_H-/k_LW) suppress J_crit via H- photodetachment",
+      "id": "SYM-27",
+      "residual": "0",
+      "topic": "Ratio k_LW(k_H-) / k_LW(0) = (1 + k_H- / (k2 n_H))^(-1)",
+      "zero_residual": true
+    },
+    {
+      "detail": "DB96 underestimates H2 dissociation rate by (1+x/b5)^0.9 in the intermediate column regime",
+      "id": "SYM-28",
+      "residual": "0",
+      "topic": "WHB11 vs DB96 dominant shielding term ratio = (1 + x/b5)^0.9",
+      "zero_residual": true
+    },
+    {
+      "detail": "f_sh^WHB11(0) - f_sh^DB96(0) == 0",
+      "id": "SYM-29",
+      "residual": "0",
+      "topic": "WHB11 and DB96 coincide at optically thin limit N_H2 = 0",
+      "zero_residual": true
+    },
+    {
+      "detail": "Legacy exponent -0.75 overestimates H2 photodissociation at high column by (1+x)^0.35 relative to WHB11",
+      "id": "SYM-30",
+      "residual": "0",
+      "topic": "Legacy (1+x)^(-3/4) vs WHB11 (1+x)^(-11/10) ratio = (1+x)^(7/20)",
+      "zero_residual": true
+    },
+    {
+      "detail": "G cancels identically between gravitational binding energy and Eddington luminosity",
+      "id": "SYM-31",
+      "residual": "0",
+      "topic": "Eddington Kelvin-Helmholtz timescale t_KH = kappa * M / (4*pi*c*R)",
+      "zero_residual": true
+    },
+    {
+      "detail": "Solving beta/6 = C_gr*(2GM/Rc^2) with beta = C_ed/M^(1/2) gives M_GR = (C_ed c^2 R / (12 C_gr G))^(2/3)",
+      "id": "SYM-32",
+      "residual": "0",
+      "topic": "Post-Newtonian GR instability critical mass M_GR ~ (R/r_g)^(2/3)",
+      "zero_residual": true
+    },
+    {
+      "detail": "Separates LW irradiation enhancement from supernova wind pollution suppression",
+      "id": "SYM-33",
+      "residual": "0",
+      "topic": "Clustered DCBH probability identity P_LW * P_pristine == exp(-lam_z) - exp(-(lam_lw+lam_z))",
+      "zero_residual": true
+    },
+    {
+      "detail": "Explains all 8 legacy cases (33,554,432 halos) matching pure T_vir>8000 K cut",
+      "id": "SYM-34",
+      "residual": "0",
+      "topic": "Exact legacy eligible fraction with dead chemistry = pf*(M_hi - M_cut)/(M_hi - M_lo)",
+      "zero_residual": true
+    },
+    {
+      "detail": "At T_th=9500 K, mean log10(M/Msun) = 5.1120 dex, std = 0.5/ln(10) = 0.2171 dex",
+      "id": "SYM-35",
+      "residual": "0",
+      "topic": "Exact legacy seed-mass mean log10(M/Msun) = 5 + (3/2)*log10(T_th/8000)",
+      "zero_residual": true
+    }
+  ],
+  "n_checks": 35,
+  "n_zero_residual": 35,
+  "schema": "pc-4037-symbolic/1",
+  "sympy_version": "1.14.0"
+}
