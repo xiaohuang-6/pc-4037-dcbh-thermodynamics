@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""26 real mathematical, astrophysical, and manifest tamper tests for PC-004037.
+"""29 real mathematical, astrophysical, and manifest tamper tests for PC-004037.
 
 Every test copies or mutates a real invariant and confirms the corresponding
 checker strictly REJECTS the tampered input.
@@ -68,6 +68,19 @@ def run_tamper_suite():
         wmc = d["whb17_model_comparison"]
         assert wmc["ratio_band_lo"] <= wmc["ratio_dln0005"] <= wmc["ratio_band_hi"]
         assert "not an isolated test" in wmc["interpretation"].lower()
+        # Revision-2 exact linear xi_mm(r,0), D08 Fig.1 benchmark, and clustering comparison invariants
+        xis = d["xi_mm_lin_z0_samples"]
+        for i in range(len(xis) - 1):
+            assert xis[i]["xi_mm_lin_z0_direct"] > xis[i + 1]["xi_mm_lin_z0_direct"]
+        for row in xis:
+            assert abs(row["xi_mm_lin_z0_tab"] - row["xi_mm_lin_z0_direct"]) / max(1e-12, abs(row["xi_mm_lin_z0_direct"])) < 1e-2
+        d08 = d["d08_fig1_xi_benchmark"]
+        assert d08[-1]["in_iliev_nonoverlap_domain"] is True
+        assert abs(d08[-1]["ratio_NL_over_MW"] - 1.0) < 0.15
+        for row in d["clustering_model_comparison"]:
+            assert row["linear_xi_exact_cMpc3"] >= row["unclustered_xi0_cMpc3"]
+            assert row["ratio_old_sigD_over_lin"] > 1.0
+            assert 0.0 <= row["iliev03_overlap_frac_M4"] <= 1.0
         # Monotonic redshift ordering of cosmic age and growth factor
         grid = d["hmf_redshift_grid"]
         for i in range(len(grid) - 1):
@@ -146,6 +159,9 @@ def run_tamper_suite():
     t("T16c_negative_GCI_uncertainty", lambda: mut(lambda d: d["j_crit_refinement_study"][2].update(U_GCI=-10.0)))
     t("T16d_nonpositive_common_time", lambda: mut(lambda d: d["n_dcbh_candidate_snapshots"][0]["curve"][0].update(t_common_Myr=-1.0)))
     t("T16e_whb17_comparison_band_broken", lambda: mut(lambda d: d["whb17_model_comparison"].update(ratio_band_lo=999.0)))
+    t("T16f_xi_mm_nonmonotonic", lambda: mut(lambda d: d["xi_mm_lin_z0_samples"][-1].update(xi_mm_lin_z0_direct=1000.0)))
+    t("T16g_d08_NL_large_r_mismatch", lambda: mut(lambda d: d["d08_fig1_xi_benchmark"][-1].update(ratio_NL_over_MW=5.0)))
+    t("T16h_clustering_below_unclustered", lambda: mut(lambda d: d["clustering_model_comparison"][0].update(linear_xi_exact_cMpc3=0.0)))
 
     # 17-19: Symbolic, Arb & Primary-source tamper checks
     def chk_sym(s):

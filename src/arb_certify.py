@@ -187,8 +187,15 @@ def run_certification():
     assert cpp["one_zone_convergence"]["T_1e4_rel_diff"] < 2e-2
     assert cpp["one_zone_convergence"]["Jcrit_rel_diff"] < 0.12
 
-    # Check refinement bounds & seed-mass histogram normalization == 1.0 (when nonzero weight)
+    # Check refinement bounds, linear xi_mm(r,0) monotonicity/tabulation, & seed-mass normalization
     assert cpp["one_zone_convergence"]["Jcrit_band_lo"] <= cpp["one_zone_convergence"]["Jcrit_BB1e5_WHB11_dln0005"] <= cpp["one_zone_convergence"]["Jcrit_band_hi"]
+    xis = cpp["xi_mm_lin_z0_samples"]
+    assert all(xis[i]["xi_mm_lin_z0_direct"] > xis[i + 1]["xi_mm_lin_z0_direct"] for i in range(len(xis) - 1))
+    assert all(abs(r["xi_mm_lin_z0_tab"] - r["xi_mm_lin_z0_direct"]) / abs(r["xi_mm_lin_z0_direct"]) < 1e-2 for r in xis)
+    # Cross-check D(z)^2 ratio at z=10 vs z=20 in 80-dps mpmath against C++17 HMF grid
+    D10_m = D_unnorm(10) / D0
+    D20_m = D_unnorm(20) / D0
+    assert abs((D20_m / D10_m) ** 2 - (cpp["hmf_redshift_grid"][8]["D_z"] / cpp["hmf_redshift_grid"][2]["D_z"]) ** 2) < 1e-9
     for sm in cpp["seed_mass_conditional_illustrations"]:
         if sm["has_nonzero_weight"]:
             assert abs(sum(sm["bins_0p2dex_1e3_1e7"]) - 1.0) < 1e-6

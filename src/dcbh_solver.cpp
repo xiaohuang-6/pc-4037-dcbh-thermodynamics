@@ -134,12 +134,16 @@ struct Cosmology {
   double D0_unnorm = 1.0;
   GLRule gl64;
   GLRule gl32;
+  GLRule gl16;
   std::vector<double> tab_lnR;
   std::vector<double> tab_lns2;
+  std::vector<double> tab_lnr_xi;
+  std::vector<double> tab_xi0;
 
   Cosmology() {
     gl64 = make_gauss_legendre(64);
     gl32 = make_gauss_legendre(32);
+    gl16 = make_gauss_legendre(16);
     om_h2 = omega_b + omega_c + omega_nu;
     Om = om_h2 / (h * h);
     Ob = omega_b / (h * h);
@@ -202,6 +206,76 @@ struct Cosmology {
       tab_lnR[i] = lr;
       tab_lns2[i] = std::log(pk_norm * sigma2_raw(std::exp(lr)));
     }
+    // Precompute linear matter two-point correlation function xi_mm^lin(r, z=0)
+    // via alias-free composite oscillatory Bessel-j0 transform for r in [1e-3, 100] cMpc.
+    tab_lnr_xi.resize(128);
+    tab_xi0.resize(128);
+    double lx0 = std::log(1.0e-3), lx1 = std::log(100.0);
+    for (std::size_t i = 0; i < 128; ++i) {
+      double lr = lx0 + (lx1 - lx0) * static_cast<double>(i) / 127.0;
+      tab_lnr_xi[i] = lr;
+      tab_xi0[i] = xi_mm_lin_z0(std::exp(lr));
+    }
+  }
+
+  // Exact linear matter two-point correlation function at z=0:
+  //   xi_mm^lin(r, 0) = int [k^3 P_0(k) / (2 pi^2)] * j_0(k r) d ln k
+  // Uses log-spaced GL(32) for k <= 2*pi/r and pi/r-aligned linear panels of GL(16)
+  // for k > 2*pi/r so rapid sin(kr) oscillations incur zero aliasing.
+  double xi_mm_lin_z0(double r_cMpc) const {
+    const double k_lo = 1.0e-5;
+    const double k_max = 5.0e3;
+    const double k_sp = std::min(k_max, 2.0 * PI / r_cMpc);
+    double tot = 0.0;
+    if (k_sp > k_lo) {
+      const double a0 = std::log(k_lo), b0 = std::log(k_sp);
+      const int n_seg = 24;
+      const double seg = (b0 - a0) / static_cast<double>(n_seg);
+      for (int s = 0; s < n_seg; ++s) {
+        double mid = a0 + (static_cast<double>(s) + 0.5) * seg;
+        double hs = 0.5 * seg;
+        double loc = 0.0;
+        for (std::size_t i = 0; i < gl32.x.size(); ++i) {
+          double k = std::exp(mid + hs * gl32.x[i]);
+          double Tk = T_EH98(k);
+          double kr = k * r_cMpc;
+          double j0 = (kr < 1.0e-4) ? (1.0 - kr * kr / 6.0) : (std::sin(kr) / kr);
+          double d2 = pk_norm * k * k * k * std::pow(k, n_s) * Tk * Tk / (2.0 * PI * PI);
+          loc += gl32.w[i] * d2 * j0;
+        }
+        tot += hs * loc;
+      }
+    }
+    if (k_max > k_sp) {
+      double k = k_sp;
+      const double dk = PI / r_cMpc;
+      int cnt = 0;
+      while (k < k_max && cnt < 4000) {
+        double k2 = std::min(k_max, k + dk);
+        double mid = 0.5 * (k + k2);
+        double hs = 0.5 * (k2 - k);
+        double loc = 0.0;
+        for (std::size_t i = 0; i < gl16.x.size(); ++i) {
+          double kv = mid + hs * gl16.x[i];
+          double Tk = T_EH98(kv);
+          double kr = kv * r_cMpc;
+          double d2 = pk_norm * kv * kv * kv * std::pow(kv, n_s) * Tk * Tk / (2.0 * PI * PI);
+          loc += gl16.w[i] * d2 * (std::sin(kr) / kr) / kv;
+        }
+        tot += hs * loc;
+        k = k2;
+        ++cnt;
+      }
+    }
+    return tot;
+  }
+
+  double xi_mm_lin_z0_fast(double r_cMpc) const {
+    double lr = std::clamp(std::log(r_cMpc), tab_lnr_xi.front(), tab_lnr_xi.back());
+    double t = (lr - tab_lnr_xi.front()) / (tab_lnr_xi.back() - tab_lnr_xi.front()) * 127.0;
+    std::size_t i = std::min<std::size_t>(126, static_cast<std::size_t>(t));
+    double f = t - static_cast<double>(i);
+    return tab_xi0[i] * (1.0 - f) + tab_xi0[i + 1] * f;
   }
 
   double sigma2_z0_fast(double R_Mpc) const {
@@ -1150,9 +1224,96 @@ double dfm_J21_single(const Cosmology& cosmo, double M_Msun, double r_pkpc, doub
 
 // Precomputed neighbor mass-bin table so mass-dependent candidate probability
 // P_cand(M_host, z) can be integrated efficiently and identically (DFM14 Eq.15).
+enum class ClusterModel {
+  LINEAR_XI_EXACT,            // primary: b_ST(M_H,z) b_ST(M,z) D(z)^2 xi_mm^lin(r,0) (no ad-hoc boost, no cap)
+  ILIEV03_NL_EXACT,           // Iliev+03 (astro-ph/0209216) Eq.(8) non-linear Eulerian bias where xi0 < 0.85*min(s1,s2)
+  DFM14_EQ17_RESCALED_LINEAR, // b_ST(M_H,10) b_ST(M,10) D(10)^2 xi_mm^lin(r,0) * (D(z)/D(10))^2
+  UNCLUSTERED,                // xi = 0 Poisson baseline
+  OLD_SIGD_NO_ADHOC,          // diagnostic only: b_ST(M_H,z) b_ST(M,z) sigma(r) D(z)
+  SUPERSEDED_REV1_CAP500      // diagnostic only: rev-1 term with 1+(0.05/r)^0.9 and cap 500
+};
+
+// Underflow-safe Iliev et al. (2003, arXiv:astro-ph/0209216) Eqs.(2),(5),(7)-(8)
+// non-linear Eulerian bias two-point correlation function xi_NL(M1, M2, r, z).
+// Note: corrects printed typos in Iliev+03 Eqs.(5),(7) (xi-sigma^2 -> sigma^2-xi,
+// confirmed by Eqs.(3)&(9)) and uses physical linear overdensity g = max(0, 1 + D(z)*delta_0)
+// so large-r limit matches Mo & White (1996) b_MW(M1,z) b_MW(M2,z) D(z)^2 xi_mm^lin(r,0).
+// Valid strictly for non-overlapping Lagrangian regime 0 < xi0 < 0.85 * min(s1, s2).
+double xi_iliev03_nl(const Cosmology& cosmo, double s1_0, double s2_0, double xi0, double Dz,
+                     bool& used_nl_domain) {
+  constexpr double dc = 1.686470199841145;
+  double nu = dc / Dz;
+  double b1_mw = 1.0 + ((nu * nu / s1_0) - 1.0) / dc;
+  double b2_mw = 1.0 + ((nu * nu / s2_0) - 1.0) / dc;
+  if (xi0 <= 0.0 || xi0 >= 0.85 * std::min(s1_0, s2_0)) {
+    used_nl_domain = false;
+    return std::max(-1.0, b1_mw * b2_mw * Dz * Dz * xi0);
+  }
+  used_nl_domain = true;
+  double ds1 = s1_0 - xi0;
+  double ds2 = s2_0 - xi0;
+  double d_lo = -10.0 * std::sqrt(xi0);
+  double d_hi = nu;
+  const int n_pan = 16;
+  const double dp = (d_hi - d_lo) / static_cast<double>(n_pan);
+  double max_ln = -1.0e300;
+  double max_ln1 = -1.0e300;
+  double max_ln2 = -1.0e300;
+  std::vector<double> ln_n, ln_d1, ln_d2;
+  ln_n.reserve(static_cast<std::size_t>(n_pan) * cosmo.gl32.x.size());
+  ln_d1.reserve(static_cast<std::size_t>(n_pan) * cosmo.gl32.x.size());
+  ln_d2.reserve(static_cast<std::size_t>(n_pan) * cosmo.gl32.x.size());
+
+  for (int ip = 0; ip < n_pan; ++ip) {
+    double mid = d_lo + (static_cast<double>(ip) + 0.5) * dp;
+    double hs = 0.5 * dp;
+    for (std::size_t i = 0; i < cosmo.gl32.x.size(); ++i) {
+      double d0 = mid + hs * cosmo.gl32.x[i];
+      double g = 1.0 + Dz * d0;
+      double u = nu - d0;
+      if (g <= 0.0 || u <= 0.0) continue;
+      // Q0 = G(d0, xi0) * (1 - exp(-2*nu*(nu - d0)/xi0))
+      double arg = 2.0 * nu * u / xi0;
+      double fac_q = (arg > 700.0) ? 1.0 : -std::expm1(-arg);
+      if (fac_q <= 0.0) continue;
+      double lw = std::log(hs * cosmo.gl32.w[i]) - 0.5 * d0 * d0 / xi0 + std::log(fac_q);
+      double lf1 = std::log(u) - 0.5 * u * u / ds1;
+      double lf2 = std::log(u) - 0.5 * u * u / ds2;
+      double lg = std::log(g);
+      double lnn = lw + 2.0 * lg + lf1 + lf2;
+      double lnd1 = lw + lg + lf1;
+      double lnd2 = lw + lg + lf2;
+      if (lnn > max_ln) max_ln = lnn;
+      if (lnd1 > max_ln1) max_ln1 = lnd1;
+      if (lnd2 > max_ln2) max_ln2 = lnd2;
+      ln_n.push_back(lnn);
+      ln_d1.push_back(lnd1);
+      ln_d2.push_back(lnd2);
+    }
+  }
+  if (ln_n.empty()) {
+    used_nl_domain = false;
+    return std::max(-1.0, b1_mw * b2_mw * Dz * Dz * xi0);
+  }
+  double sn = 0.0, sd1 = 0.0, sd2 = 0.0;
+  for (std::size_t k = 0; k < ln_n.size(); ++k) {
+    sn += std::exp(ln_n[k] - max_ln);
+    sd1 += std::exp(ln_d1[k] - max_ln1);
+    sd2 += std::exp(ln_d2[k] - max_ln2);
+  }
+  // Constant prefactors (2*pi*xi0)^(-1/2) cancel identically between numerator and den1*den2
+  // except for one factor of (2*pi*xi0)^(-1/2) that sits inside lw -> restore ln(2*pi*xi0)/2
+  double ln_pref = 0.5 * std::log(2.0 * PI * xi0);
+  double ln_ratio = (max_ln + std::log(sn)) - (max_ln1 + std::log(sd1)) - (max_ln2 + std::log(sd2)) + ln_pref;
+  return std::max(-1.0, std::expm1(std::min(700.0, ln_ratio)));
+}
+
 struct DFMNeighborNode {
+  double M;
   double wM_dndln_eps;
   double bM;
+  double bM_z10;
+  double sM_0;
   double r_vir_M;
   double r_wind;
   double r_inner;
@@ -1180,6 +1341,8 @@ DFMNeighborTable build_dfm_neighbor_table(const Cosmology& cosmo, double z, cons
   tab.t_rad_Myr = t_rad_Myr;
   tab.t_wind_Myr = t_wind_Myr;
   tab.gR = make_gauss_legendre(24);
+  double Dz = cosmo.D_z(z);
+  double Dz10 = cosmo.D_z(10.0);
 
   // Genetic pristine fraction interpolated linearly in log10 between z=10 and z=20
   // (DFM14 Eq. 16 approximation: evaluated at M_4(z)).
@@ -1206,6 +1369,8 @@ DFMNeighborTable build_dfm_neighbor_table(const Cosmology& cosmo, double z, cons
       cosmo.sigma_and_dlnsiginv_dlnM(M, z, sigM, jacM);
       double dndln = (cosmo.rho_m0_Msun_Mpc3 / M) * Cosmology::f_ST(sigM) * jacM;
       double bM = Cosmology::bias_ST(sigM);
+      double sM_0 = (sigM / Dz) * (sigM / Dz);
+      double bM_z10 = Cosmology::bias_ST(std::sqrt(sM_0) * Dz10);
 
       double r_vir_M = cosmo.r_vir_kpc(M, z);
       double r_wind = dfm_wind_radius_pkpc(cosmo, M, z, sc.f_star, sc.wind_scale, t_wind_Myr);
@@ -1222,7 +1387,7 @@ DFMNeighborTable build_dfm_neighbor_table(const Cosmology& cosmo, double z, cons
         }
         r_LW = std::exp(0.5 * (ra_b + rb_b));
       }
-      tab.nodes.push_back({wM * tab.eps_DC * dndln, bM, r_vir_M, r_wind, r_inner, r_LW});
+      tab.nodes.push_back({M, wM * tab.eps_DC * dndln, bM, bM_z10, sM_0, r_vir_M, r_wind, r_inner, r_LW});
     }
   }
   return tab;
@@ -1230,6 +1395,7 @@ DFMNeighborTable build_dfm_neighbor_table(const Cosmology& cosmo, double z, cons
 
 struct DFMCandProb {
   double lam_LW = 0.0;
+  double lam_LW_overlap = 0.0;
   double lam_pollute = 0.0;
   double P_LW = 0.0;
   double P_clean_wind = 0.0;
@@ -1237,21 +1403,55 @@ struct DFMCandProb {
   double P_cand = 0.0;
 };
 
-DFMCandProb eval_dfm_prob_at_mass(const Cosmology& cosmo, const DFMNeighborTable& tab, double M_host) {
+DFMCandProb eval_dfm_prob_at_mass(const Cosmology& cosmo, const DFMNeighborTable& tab, double M_host,
+                                  ClusterModel cmodel = ClusterModel::LINEAR_XI_EXACT) {
   double sigH = 0.0, jacH = 0.0;
   cosmo.sigma_and_dlnsiginv_dlnM(M_host, tab.z, sigH, jacH);
   double bH = Cosmology::bias_ST(sigH);
   double Dz = cosmo.D_z(tab.z);
+  double Dz10 = cosmo.D_z(10.0);
+  double sH_0 = (sigH / Dz) * (sigH / Dz);
+  double bH_z10 = Cosmology::bias_ST(std::sqrt(sH_0) * Dz10);
   double lam_LW = 0.0;
+  double lam_LW_ov = 0.0;
   double lam_pol = 0.0;
 
   for (const auto& nd : tab.nodes) {
     if (nd.r_wind <= nd.r_vir_M && nd.r_LW <= nd.r_inner) continue;
-    auto one_plus_xi = [&](double r_pkpc) {
+    auto one_plus_xi = [&](double r_pkpc, bool& used_ov) {
       double r_cMpc = r_pkpc * (1.0 + tab.z) / 1000.0;
-      double s2r = cosmo.sigma2_z0_fast(std::max(1.0e-3, r_cMpc)) * Dz * Dz;
-      double xi_lin = bH * nd.bM * std::sqrt(s2r);
-      return 1.0 + std::min(500.0, xi_lin * (1.0 + std::pow(0.05 / std::max(1.0e-3, r_cMpc), 0.9)));
+      double rc_safe = std::max(1.0e-3, r_cMpc);
+      used_ov = false;
+      switch (cmodel) {
+        case ClusterModel::LINEAR_XI_EXACT: {
+          double xi0 = cosmo.xi_mm_lin_z0_fast(rc_safe);
+          return 1.0 + std::max(-1.0, bH * nd.bM * Dz * Dz * xi0);
+        }
+        case ClusterModel::ILIEV03_NL_EXACT: {
+          double xi0 = cosmo.xi_mm_lin_z0_fast(rc_safe);
+          bool in_nl = false;
+          double xi_nl = xi_iliev03_nl(cosmo, sH_0, nd.sM_0, xi0, Dz, in_nl);
+          used_ov = (!in_nl && xi0 > 0.0);
+          return 1.0 + xi_nl;
+        }
+        case ClusterModel::DFM14_EQ17_RESCALED_LINEAR: {
+          double xi0 = cosmo.xi_mm_lin_z0_fast(rc_safe);
+          double xi_z10 = bH_z10 * nd.bM_z10 * Dz10 * Dz10 * xi0;
+          return 1.0 + std::max(-1.0, xi_z10 * (Dz / Dz10) * (Dz / Dz10));
+        }
+        case ClusterModel::UNCLUSTERED:
+          return 1.0;
+        case ClusterModel::OLD_SIGD_NO_ADHOC: {
+          double s2r = cosmo.sigma2_z0_fast(rc_safe) * Dz * Dz;
+          return 1.0 + bH * nd.bM * std::sqrt(s2r);
+        }
+        case ClusterModel::SUPERSEDED_REV1_CAP500: {
+          double s2r = cosmo.sigma2_z0_fast(rc_safe) * Dz * Dz;
+          double xi_old = bH * nd.bM * std::sqrt(s2r);
+          return 1.0 + std::min(500.0, xi_old * (1.0 + std::pow(0.05 / rc_safe, 0.9)));
+        }
+      }
+      return 1.0;
     };
     if (nd.r_wind > nd.r_vir_M) {
       double ra = std::log(nd.r_vir_M), rb = std::log(nd.r_wind);
@@ -1261,25 +1461,32 @@ DFMCandProb eval_dfm_prob_at_mass(const Cosmology& cosmo, const DFMNeighborTable
         double wr = 0.5 * (rb - ra) * tab.gR.w[ir];
         double rp = std::exp(lr);
         double rc = rp * (1.0 + tab.z) / 1000.0;
-        v_pol += wr * (4.0 * PI * rc * rc * rc) * one_plus_xi(rp);
+        bool ov_dum = false;
+        v_pol += wr * (4.0 * PI * rc * rc * rc) * one_plus_xi(rp, ov_dum);
       }
       lam_pol += nd.wM_dndln_eps * v_pol;
     }
     if (nd.r_LW > nd.r_inner) {
       double ra = std::log(nd.r_inner), rb = std::log(nd.r_LW);
       double v_lw = 0.0;
+      double v_lw_ov = 0.0;
       for (std::size_t ir = 0; ir < tab.gR.x.size(); ++ir) {
         double lr = 0.5 * (rb - ra) * tab.gR.x[ir] + 0.5 * (rb + ra);
         double wr = 0.5 * (rb - ra) * tab.gR.w[ir];
         double rp = std::exp(lr);
         double rc = rp * (1.0 + tab.z) / 1000.0;
-        v_lw += wr * (4.0 * PI * rc * rc * rc) * one_plus_xi(rp);
+        bool ov = false;
+        double term = wr * (4.0 * PI * rc * rc * rc) * one_plus_xi(rp, ov);
+        v_lw += term;
+        if (ov) v_lw_ov += term;
       }
       lam_LW += nd.wM_dndln_eps * v_lw;
+      lam_LW_ov += nd.wM_dndln_eps * v_lw_ov;
     }
   }
   DFMCandProb out;
   out.lam_LW = lam_LW;
+  out.lam_LW_overlap = lam_LW_ov;
   out.lam_pollute = lam_pol;
   out.P_LW = -std::expm1(-lam_LW);
   out.P_clean_wind = std::exp(-lam_pol);
@@ -1298,12 +1505,14 @@ struct DFMResult {
   double P_LW_M4 = 0.0;
   double P_clean_wind_M4 = 0.0;
   double P_gen_M4 = 0.0;
+  double overlap_frac_M4 = 0.0;
   double n_cand_eq16_M4_cMpc3 = 0.0;  // DFM14 Eq.(16) single-mass approx at M4
   double n_cand_snapshot_cMpc3 = 0.0; // DFM14 Eq.(15) mass-integrated candidate snapshot
 };
 
 DFMResult eval_dfm_redshift(const Cosmology& cosmo, double z, const DFMScenario& sc,
-                            double t_rad_Myr, double t_wind_Myr, double M_max = 1.0e14) {
+                            double t_rad_Myr, double t_wind_Myr, double M_max = 1.0e14,
+                            ClusterModel cmodel = ClusterModel::LINEAR_XI_EXACT) {
   DFMNeighborTable tab = build_dfm_neighbor_table(cosmo, z, sc, t_rad_Myr, t_wind_Myr, M_max);
   DFMResult out;
   out.M4_Msun = tab.M4;
@@ -1311,12 +1520,13 @@ DFMResult eval_dfm_redshift(const Cosmology& cosmo, double z, const DFMScenario&
   out.t_wind_Myr = t_wind_Myr;
   out.n_ACH_ST = cosmo.integrate_number_density(tab.M4, M_max, z, "ST", 64);
 
-  DFMCandProb p4 = eval_dfm_prob_at_mass(cosmo, tab, tab.M4);
+  DFMCandProb p4 = eval_dfm_prob_at_mass(cosmo, tab, tab.M4, cmodel);
   out.lam_LW_M4 = p4.lam_LW;
   out.lam_pollute_M4 = p4.lam_pollute;
   out.P_LW_M4 = p4.P_LW;
   out.P_clean_wind_M4 = p4.P_clean_wind;
   out.P_gen_M4 = p4.P_gen;
+  out.overlap_frac_M4 = (p4.lam_LW > 0.0) ? (p4.lam_LW_overlap / p4.lam_LW) : 0.0;
   out.n_cand_eq16_M4_cMpc3 = out.n_ACH_ST * p4.P_cand;
 
   // Mass-integrated candidate snapshot (DFM14 Eq.15, with P_gen approximated at M4)
@@ -1327,7 +1537,7 @@ DFMResult eval_dfm_redshift(const Cosmology& cosmo, double z, const DFMScenario&
     double lnM = 0.5 * (lhi - llo) * gH.x[ih] + 0.5 * (lhi + llo);
     double wM = 0.5 * (lhi - llo) * gH.w[ih];
     double Mh = std::exp(lnM);
-    DFMCandProb ph = eval_dfm_prob_at_mass(cosmo, tab, Mh);
+    DFMCandProb ph = eval_dfm_prob_at_mass(cosmo, tab, Mh, cmodel);
     n_int += wM * cosmo.dndlnM(Mh, z, "ST") * ph.P_cand;
   }
   out.n_cand_snapshot_cMpc3 = n_int;
@@ -1520,7 +1730,7 @@ int main(int argc, char** argv) {
   std::ostringstream j;
   j << std::setprecision(10);
   j << "{\n";
-  j << "  \"schema\": \"pc-4037-dcbh-solver/2\",\n";
+  j << "  \"schema\": \"pc-4037-dcbh-solver/3\",\n";
 
   // ---- 1. Cosmology ----
   double sig8_check = 0.0, jac8 = 0.0;
@@ -1988,6 +2198,8 @@ int main(int argc, char** argv) {
   const std::vector<double> z_dcbh = {8, 10, 12, 14, 15, 16, 18, 20, 22, 25};
   j << "  \"n_candidate_snapshot_meta\": {\n";
   j << "    \"time_history\": \"common t_rad = t_wind = t_ff(z) (DFM14 Eqs. 5-8); guarantees J_LW(t)>=J_crit and r>r_s(t) for all t in [0, t_ff(z)]\",\n";
+  j << "    \"clustering_primary\": \"Exact linear two-point halo correlation xi_hh(M_H,M,r,z) = max(-1, b_ST(M_H,z) b_ST(M,z) D(z)^2 xi_mm^lin(r,0)) from Planck 2018 + EH98 P_0(k) via oscillatory Bessel-j0 transform; ad-hoc factor 1+(0.05/r)^0.9 and cap of 500 removed. Exact D(z)^2 scaling (DFM14 Eq.17).\",\n";
+  j << "    \"nonlinear_clustering_note\": \"Exact Iliev et al. (2003, astro-ph/0209216) Eq.(8) non-linear Eulerian bias is reported separately in clustering_model_comparison and d08_fig1_xi_benchmark, with explicit overlap_pair_fraction tracking where xi0 >= 0.85*min(sigma_1^2, sigma_2^2). Underlying matter field remains quasi-linear at z=10-25 (sigma_lin^2(0.05-1 cMpc, z) = 0.02-0.60).\",\n";
   j << "    \"M_neighbor_max_Msun\": 1.0e14,\n";
   j << "    \"P_gen_approx\": \"DFM14 Eq.(16): evaluated at M_4(z) inside Eq.(15) mass integral\",\n";
   j << "    \"luminosity_scatter\": \"sigma_LW = 0 (deterministic mean Eq.6 luminosity, single-neighbor criterion; lower than DFM14 Fig.4 which adds sigma_LW=0.4 dex scatter and multi-neighbor summation)\",\n";
@@ -2047,6 +2259,87 @@ int main(int argc, char** argv) {
       << "}" << (iz + 1 < z_sens.size() ? "," : "") << "\n";
   }
   j << "  ],\n";
+
+  // ---- 9b. Linear xi_mm^lin(r,0) Samples, D08 Fig.1 Benchmark, and Clustering Model Comparison ----
+  j << "  \"xi_mm_lin_z0_samples\": [\n";
+  const std::vector<double> r_xi_samp = {0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0};
+  for (std::size_t i = 0; i < r_xi_samp.size(); ++i) {
+    double rc = r_xi_samp[i];
+    j << "    {\"r_cMpc\": " << rc
+      << ", \"xi_mm_lin_z0_direct\": " << cosmo.xi_mm_lin_z0(rc)
+      << ", \"xi_mm_lin_z0_tab\": " << cosmo.xi_mm_lin_z0_fast(rc)
+      << ", \"sigma_z0\": " << std::sqrt(cosmo.sigma2_z0_fast(rc))
+      << "}" << (i + 1 < r_xi_samp.size() ? "," : "") << "\n";
+  }
+  j << "  ],\n";
+
+  // D08 Fig.1 benchmark: z=10, M=m=1.7e8 Msun (Iliev+03 Eq.8 vs linear MW & ST)
+  j << "  \"d08_fig1_xi_benchmark\": [\n";
+  {
+    const double z_d08 = 10.0;
+    const double M_d08 = 1.7e8;
+    const double Dz10 = cosmo.D_z(z_d08);
+    double sig_d08 = 0.0, jac_d08 = 0.0;
+    cosmo.sigma_and_dlnsiginv_dlnM(M_d08, z_d08, sig_d08, jac_d08);
+    double s0_d08 = (sig_d08 / Dz10) * (sig_d08 / Dz10);
+    double b_st_d08 = Cosmology::bias_ST(sig_d08);
+    constexpr double dc_d08 = 1.686470199841145;
+    double nu_d08 = dc_d08 / sig_d08;
+    double b_mw_d08 = 1.0 + (nu_d08 * nu_d08 - 1.0) / dc_d08;
+    const std::vector<double> r_d08 = {0.02, 0.05, 0.1, 0.3, 1.0, 5.0, 10.0};
+    for (std::size_t i = 0; i < r_d08.size(); ++i) {
+      double rc = r_d08[i];
+      double xi0 = cosmo.xi_mm_lin_z0(rc);
+      bool in_nl = false;
+      double xi_nl = xi_iliev03_nl(cosmo, s0_d08, s0_d08, xi0, Dz10, in_nl);
+      double xi_mw = b_mw_d08 * b_mw_d08 * Dz10 * Dz10 * xi0;
+      double xi_st = b_st_d08 * b_st_d08 * Dz10 * Dz10 * xi0;
+      j << "    {\"r_cMpc\": " << rc
+        << ", \"xi_mm_lin_z0\": " << xi0
+        << ", \"sigma2_M0\": " << s0_d08
+        << ", \"xi_lin_MW\": " << xi_mw
+        << ", \"xi_lin_ST\": " << xi_st
+        << ", \"xi_iliev03_NL\": " << xi_nl
+        << ", \"in_iliev_nonoverlap_domain\": " << (in_nl ? "true" : "false")
+        << ", \"ratio_NL_over_MW\": " << (xi_mw > 0.0 ? xi_nl / xi_mw : 0.0)
+        << "}" << (i + 1 < r_d08.size() ? "," : "") << "\n";
+    }
+  }
+  j << "  ],\n";
+
+  // Clustering model comparison isolating rev-1 -> rev-2 (sigma*D -> D^2*xi_mm^lin, no ad-hoc, no cap)
+  j << "  \"clustering_model_comparison\": [\n";
+  {
+    const std::vector<std::size_t> cmp_idx = {1, 5}; // computed_BB1e4_WHB11_fidwind, ref_DFM14_J300_fidwind
+    bool first_cm = true;
+    for (std::size_t ic : cmp_idx) {
+      const DFMScenario& scc = scenarios[ic];
+      for (double z : z_sens) {
+        double t_ff = halo_t_ff_Myr(cosmo, z);
+        DFMResult r_lin  = eval_dfm_redshift(cosmo, z, scc, t_ff, t_ff, 1.0e14, ClusterModel::LINEAR_XI_EXACT);
+        DFMResult r_nl   = eval_dfm_redshift(cosmo, z, scc, t_ff, t_ff, 1.0e14, ClusterModel::ILIEV03_NL_EXACT);
+        DFMResult r_eq17 = eval_dfm_redshift(cosmo, z, scc, t_ff, t_ff, 1.0e14, ClusterModel::DFM14_EQ17_RESCALED_LINEAR);
+        DFMResult r_unc  = eval_dfm_redshift(cosmo, z, scc, t_ff, t_ff, 1.0e14, ClusterModel::UNCLUSTERED);
+        DFMResult r_old0 = eval_dfm_redshift(cosmo, z, scc, t_ff, t_ff, 1.0e14, ClusterModel::OLD_SIGD_NO_ADHOC);
+        DFMResult r_rev1 = eval_dfm_redshift(cosmo, z, scc, t_ff, t_ff, 1.0e14, ClusterModel::SUPERSEDED_REV1_CAP500);
+        if (!first_cm) j << ",\n";
+        first_cm = false;
+        j << "    {\"scenario\": \"" << scc.name
+          << "\", \"z\": " << z
+          << ", \"linear_xi_exact_cMpc3\": " << r_lin.n_cand_snapshot_cMpc3
+          << ", \"iliev03_NL_cMpc3\": " << r_nl.n_cand_snapshot_cMpc3
+          << ", \"iliev03_overlap_frac_M4\": " << r_nl.overlap_frac_M4
+          << ", \"dfm14_eq17_lin_cMpc3\": " << r_eq17.n_cand_snapshot_cMpc3
+          << ", \"unclustered_xi0_cMpc3\": " << r_unc.n_cand_snapshot_cMpc3
+          << ", \"old_sigD_no_adhoc_cMpc3\": " << r_old0.n_cand_snapshot_cMpc3
+          << ", \"superseded_rev1_cap500_cMpc3\": " << r_rev1.n_cand_snapshot_cMpc3
+          << ", \"ratio_old_sigD_over_lin\": " << (r_lin.n_cand_snapshot_cMpc3 > 0.0 ? r_old0.n_cand_snapshot_cMpc3 / r_lin.n_cand_snapshot_cMpc3 : 0.0)
+          << ", \"ratio_rev1_over_lin\": " << (r_lin.n_cand_snapshot_cMpc3 > 0.0 ? r_rev1.n_cand_snapshot_cMpc3 / r_lin.n_cand_snapshot_cMpc3 : 0.0)
+          << "}";
+      }
+    }
+  }
+  j << "\n  ],\n";
 
   // ---- 10. Conditional Capped Seed-Mass Illustrations (0.2 dex bins, 10^3-10^7 Msun) ----
   // Explicitly conditional on the assumed hot track T_eq(10^4 cm^-3), f_acc, t_KH = 2 Myr,
