@@ -187,9 +187,11 @@ def run_certification():
     assert cpp["one_zone_convergence"]["T_1e4_rel_diff"] < 2e-2
     assert cpp["one_zone_convergence"]["Jcrit_rel_diff"] < 0.12
 
-    # Check seed-mass histogram normalization == 1.0
-    for sm in cpp["seed_mass_distributions"]:
-        assert abs(sum(sm["bins_0p2dex_1e3_1e7"]) - 1.0) < 1e-6
+    # Check refinement bounds & seed-mass histogram normalization == 1.0 (when nonzero weight)
+    assert cpp["one_zone_convergence"]["Jcrit_band_lo"] <= cpp["one_zone_convergence"]["Jcrit_BB1e5_WHB11_dln0005"] <= cpp["one_zone_convergence"]["Jcrit_band_hi"]
+    for sm in cpp["seed_mass_conditional_illustrations"]:
+        if sm["has_nonzero_weight"]:
+            assert abs(sum(sm["bins_0p2dex_1e3_1e7"]) - 1.0) < 1e-6
 
     out = {
         "schema": "pc-4037-arb-cert/1",
@@ -216,6 +218,7 @@ def run_certification():
             "hmf_mass_frac_ST_1em6_1e16": round(cpp["cosmology"]["hmf_mass_fraction_1em6_1e16_ST"], 6),
             "one_zone_T1e4_step_halving_rel_err": f"{cpp['one_zone_convergence']['T_1e4_rel_diff']:.3e}",
             "one_zone_Jcrit_step_halving_rel_err": f"{cpp['one_zone_convergence']['Jcrit_rel_diff']:.3e}",
+            "one_zone_Jcrit_fine_rel_err": f"{cpp['one_zone_convergence']['Jcrit_fine_rel_diff']:.3e}",
         },
         "thermodynamic_scales": {
             "cs_8000K_kms": round(float(cs_8k / mp.mpf("1e5")), 5),

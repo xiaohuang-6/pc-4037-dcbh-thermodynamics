@@ -48,13 +48,31 @@ The ISO C++17 solver (`src/dcbh_solver.cpp`, compiled with `g++ -std=c++17 -O2 -
 
 ---
 
-## 3. One-Zone Primordial Network, $J_{\rm crit}$, and Ablations
+## 3. One-Zone Primordial Network, $J_{\rm crit}$, Refinement Uncertainty, and Ablations
 
 Along exact free-fall collapse $\mathrm{d}\ln n_{\rm H}/\mathrm{d}t = 1/t_{\rm ff}$ ($n_{\rm H}\in[0.1, 10^{10}]\text{ cm}^{-3}$), the solver evolves $(T, x_e, x_{\rm H_2})$ with QSSA for $\mathrm{H}^-$ and $\mathrm{H}_2^+$. Stiff chemical updates use exponential Euler $x_{\rm new} = x_{\rm eq} + (x - x_{\rm eq})e^{-D\Delta t}$ with adaptive micro-stepping in the bottleneck $n_{\rm H}\in[50, 2\times 10^5]\text{ cm}^{-3}$ (`n_sub=8, n_cm=4`) and implicit 1D Newton for $\ln T$. This avoids the spurious self-shielded fixed-point jump exhibited by naive backward-Euler Newton across the steep $f_{\rm sh}(N_{\rm H_2})$ slope.
 
-Step-halving convergence (`dln n = 0.02` vs. `0.01`, `BB_1e5`, `WHB11`, $z=15$):
-- `J_crit`: `9,976.53` vs. `9,470.32` (`5.35%`).
-- `T(n=10^4)` at $J_{21}=3\times 10^4$: `7,721.44 K` vs. `7,731.02 K` (`0.124%`).
+**Four-Level Grid-Refinement Study ($z=15$, `dln_n` $\in \{0.04, 0.02, 0.01, 0.005\}$, exact $2\times$ halving):**
+
+Every tested configuration shows monotone, textbook first-order convergence ($p_{\rm obs} \in [1.007, 1.072]$, Roache safety factor $F_s = 1.25$). Reported $95\%$-style Roache GCI brackets use $U_{\rm GCI} = F_s |J_{0.005} - J_{0.01}| / (2^{p_{\rm use}} - 1)$ around the finest level $J_{0.005}$, alongside the first-order Richardson extrapolation $J_{\rm Rich} = 2 J_{0.005} - J_{0.01}$:
+
+| Spectrum | Shielding | `0.04` | `0.02` | `0.01` | `0.005` | $p_{\rm obs}$ | $J_{\rm Rich}$ | GCI Band (`±rel`) |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `BB_1e4` | `WHB11` | `243.68` | `232.94` | `227.66` | `225.05` | `1.014` | `222.44` | `[221.85, 228.25]` (`±1.42%`) |
+| `BB_3e4` | `WHB11` | `6,773.67` | `6,217.89` | `5,947.65` | `5,814.69` | `1.023` | `5,681.72` | `[5,653.69, 5,975.68]` (`±2.77%`) |
+| `BB_1e5` | `WHB11` | `11,038.46` | `9,976.53` | `9,470.32` | `9,223.81` | `1.038` | `8,977.30` | `[8,931.32, 9,516.30]` (`±3.17%`) |
+| `FLAT` | `WHB11` | `6,937.19` | `6,292.18` | `5,983.15` | `5,832.13` | `1.033` | `5,681.11` | `[5,651.71, 6,012.55]` (`±3.09%`) |
+| `BB_1e5` | `DB96` | `52,856.83` | `49,600.75` | `47,985.46` | `47,181.45` | `1.007` | `46,377.43` | `[46,185.43, 48,177.47]` (`±2.11%`) |
+| `BB_1e5` | `LEGACY_075` | `80,555.98` | `72,413.74` | `68,538.32` | `66,655.00` | `1.041` | `64,771.67` | `[64,429.40, 68,880.59]` (`±3.34%`) |
+| `BB_1e5` | `NONE` | `866.85` | `775.94` | `734.78` | `715.21` | `1.072` | `695.63` | `[693.02, 737.39]` (`±3.10%`) |
+
+For `BB_1e5`, `WHB11`, $J_{21}=3\times 10^4$, `T(n=10^4)` converges to `0.124%` (`7,721.44` vs. `7,731.02 K` for `0.02` vs. `0.01`) and `0.057%` (`7,731.02` vs. `7,735.47 K` for `0.01` vs. `0.005`).
+
+**Hot/Cold Classification Stability Across All 4 Refinement Levels (`BB_1e5`, `WHB11`, $z=15$, `3500 K` and `5000 K` cutoffs):**
+- **Stably cold (`[F,F,F,F]`):** `subcritical_J1` (`min_T` $\in [252.2, 253.3]\text{ K}$), `below_crit_0p8Jc` (`7,981.23`, `[572.3, 693.7] K`), and `below_GCI_band_lo` (`8,931.32`, `[571.9, 696.6] K`).
+- **Stably hot (`[T,T,T,T]`):** `above_crit_1p2Jc` (`11,971.84`, `[6,739.3, 7,049.1] K`) and `supercritical_J3e4` (`30,000`, `[6,739.1, 7,049.1] K`).
+- **Refinement-sensitive transition (`[F,F,T,T]`):** `at_finest_GCI_band_hi` (`9,516.30`, `[571.8, 6,656.5] K`) and `at_dln002_Jcrit` (`9,976.53`, `[571.7, 6,933.8] K`) classify cold on coarse grids (`0.04, 0.02`) and hot on fine grids (`0.01, 0.005`). Thus hot/cold labels are only guaranteed refinement-invariant outside the discretization transition band (`< 8,931` cold, `> 11,038` hot across all 4 levels; `> 9,516` hot on the two finest levels).
+- **Metallicity ablation (`J21=3e4, z=15`):** All 8 metallicity points (both `gas_only` and `with_dust`) retain identical hot/cold (`3500 K`) classification across all 4 levels (`stable = True`). The widest temperature spread sits at `Z=3e-4` with dust (`min_T` $\in [537.9, 2,180.6]\text{ K}$), still cold at every level.
 
 **Representative Collapse Tracks (`BB_1e5`, `WHB11`, $z=15$):**
 
@@ -76,7 +94,10 @@ Notice the `253.0×` accretion-rate ratio certified by Arb (`Mdot_Shu(8000 K) = 
 | `BB_1e5` (Pop III proxy) | `9,976.53` | `49,600.75` | `72,413.74` | `775.94` | `20,592.44` |
 | `FLAT` | `6,292.18` | `26,312.34` | `39,222.94` | `502.94` | `12,499.48` |
 
-Redshift dependence of `J_crit` (`BB_1e5`, `WHB11`) across $z=10\text{–}30$ is negligible (`9,976.54 -> 9,976.40`). Compared against Wolcott-Green, Haiman & Bryan (2017) `arXiv:1609.02142` Eq. `(8)` (`k_LW(0) = 10^-9.05 = 8.913e-10 s^-1`), our independent SBH10/Galli & Palla (1998)/MSM96 baseline gives `k_LW(0) = 9.022e-9 s^-1` (`10.12×` higher, matching SBH10 Table 3's one-zone `T5` value `1.2e4` within `17%` while quantifying the known `~1 dex` downward shift from updated Glover 2015 chemistry in WHB17).
+Redshift dependence of `J_crit` (`BB_1e5`, `WHB11`, baseline `dln_n=0.02`) across $z=10\text{–}30$ is negligible (`9,976.54 -> 9,976.40`).
+
+**Model-to-model comparison vs. Wolcott-Green, Haiman & Bryan (2017) `arXiv:1609.02142` Eq. `(8)`:**
+At $k_{\rm H^-}=0$, WHB17 Eq. `(8)` yields $10^{-9.05} = 8.913\times 10^{-10}\text{ s}^{-1}$. Our one-zone solver yields $k_{\rm LW,crit}(0) = 9.991\times 10^{-9}$ (`dln_n=0.04`), $9.022\times 10^{-9}$ (`0.02`, ratio **`10.12×`**), $8.560\times 10^{-9}$ (`0.01`), and $8.336\times 10^{-9}\text{ s}^{-1}$ (`0.005`, ratio **`9.35×`**, GCI band **`[9.04×, 9.67×]`**). We report this strictly as a **comparison between distinct one-zone models**, not as an isolated measurement of any single chemistry-rate update: WHB17 (`arXiv:1609.02142` p. 3) differs simultaneously in species network (9 species including $\mathrm{He}/\mathrm{He}^+/\mathrm{He}^{++}$ vs. H-only ionization with constant neutral He), collapse background (top-hat DM overdensity with $z_{\rm ta}=17$ and constant $\rho_{\rm DM}$ after virialization vs. pure gas free-fall), ODE integrator (`lsodar` vs. first-order exponential-Euler splitting), and rate/cooling prescriptions (Kreckel+10, Stenrup+09, Lenzuni+91, Glover 2015a,b vs. SBH10 Appendix A, Galli & Palla 1998, Ripamonti & Abel 2004).
 
 **Microphysics & Dynamical-Heating Ablations ($z=15$, `WHB11`):**
 - Removing $\mathrm{H}^-$ photodetachment: `BB_1e4` `2,960.19` (**`12.708×`**), `BB_1e5` `10,015.76` (`1.004×`).
@@ -89,27 +110,39 @@ Redshift dependence of `J_crit` (`BB_1e5`, `WHB11`) across $z=10\text{–}30$ is
 
 ---
 
-## 4. Comoving DCBH Number Density and Birth-Mass Distribution
+## 4. Eligible Candidate-Halo Snapshots (Common Time History) and Conditional Seed-Mass Illustrations
 
-Following Dijkstra, Ferrara & Mesinger (2014, `arXiv:1405.6743`, Eqs. `(5)–(8), (15)` and footnote 4 `n = 60 Omega_b rho_crit (1+z)^3 / m_p`, active starburst age `t_burst = 10 Myr`), the clustered Poisson survival integral yields $n_{\rm DCBH}(z)$ ($\text{cMpc}^{-3}$):
+**Common Time History (`t_rad = t_wind = t_ff(z)`):** In revision-1 we removed the previous time-history inconsistency (which held LW luminosity at `10 Myr` while evolving SN blast waves to `t_ff(z)`). Following Dijkstra, Ferrara & Mesinger (2014, `arXiv:1405.6743`, Eqs. `(5)–(8), (15)–(16)` and footnote 4 `n = 60 Omega_b rho_crit (1+z)^3 / m_p`), **both** the LW photon rate $\langle Q_{\rm LW}(t)\rangle$ and the SN outflow radius $r_s(M,t)$ are now evaluated at the **exact same common time** $t_{\rm eval} = t_{\rm ff}(z)$ (`83.55 Myr` at $z=10$, `47.62 Myr` at $z=15$, `31.67 Myr` at $z=20$, `22.98 Myr` at $z=25$). Because $Q_{\rm LW}(t)$ decreases monotonically while $r_s(t) \propto t^{2/5}$ increases monotonically, requiring $r_s(M, t_{\rm ff}) < r < r_{\rm LW}(M, t_{\rm ff})$ guarantees both $J_{\rm LW}(r, M, t) \ge J_{\rm crit}$ and $r > r_s(M, t)$ at **every instant** $t \in [0, t_{\rm ff}(z)]$.
 
-| Scenario | $J_{\rm crit}$ | $z=10$ | $z=15$ | $z=20$ | $z=25$ |
-|---|---:|---:|---:|---:|---:|
-| `optimistic_J100_lowwind` | `232.9` | `8.23e-4` | `2.88e-5` | `3.00e-7` | `1.26e-9` |
-| `fiducial_DFM14_J300` | `300.0` | `1.72e-5` | `2.03e-7` | `3.17e-10` | `1.82e-13` |
-| `fiducial_no_winds` | `300.0` | `8.49e-4` | `4.11e-5` | `7.77e-7` | `6.42e-9` |
-| `pessimistic_J1000_fesc05` | `1,000.0` | `0.00` | `0.00` | `0.00` | `0.00` |
-| `dyn_heat_assisted_1e-4` | `300.0` | `1.21e-3` | `1.31e-4` | `7.14e-6` | `2.21e-7` |
+Neighbor masses are integrated over $[M_4(z), 10^{14}\,M_\odot]$ using composite `16 × GL(16)` (`256` nodes) to resolve the steep $r_{\rm LW}(M) > r_{\rm inner}(M)$ turn-on; truncation checks against $M_{\rm max}=10^{13}\,M_\odot$ converge to `<1%` at $z=15\text{–}25$ (`4.12e-14` vs. `4.14e-14` at $z=15$; `3.69e-15` vs. `3.66e-15` at $z=20$; `3.54e-17` vs. `3.56e-17` at $z=25$). All counts below are **instantaneous eligible candidate-halo snapshot densities** ($\text{cMpc}^{-3}$ at redshift $z$, integrating DFM14 Eq. `(15)` with $P_{\rm gen}$ evaluated at $M_4(z)$ per Eq. `(16)`), **not** cumulative merger-tree black-hole remnant densities, and assume **zero luminosity scatter** ($\sigma_{\rm LW} = 0$, single-neighbor criterion).
 
-The fiducial curve falls squarely inside the published DFM14 abstract range (`10^-12 - 10^-7 cMpc^-3` at $z=20$; `10^-10 - 10^-5 cMpc^-3` at $z=10$, slightly above the upper edge at $z=10$), and SN winds suppress abundance by `49×` ($z=10$), `202×` ($z=15$), and `2,452×` ($z=20$). Under `pessimistic_J1000_fesc05`, the single-neighbor blast-wave radius exceeds the $J_{21}\ge 1000$ irradiation radius across all halo masses and redshifts evaluated, giving `0.00`.
+| Scenario | Threshold Source | $J_{\rm crit}$ | $z=10$ | $z=15$ | $z=20$ | $z=25$ |
+|---|---|---:|---:|---:|---:|---:|
+| `computed_BB1e4_WHB11_lowwind` | solver (`BB_1e4`, $w=0.5$, $P_{\rm gen,20}=0.3$) | `232.94` | `1.07e-13` | `2.64e-9` | `5.01e-10` | `9.05e-12` |
+| `computed_BB1e4_WHB11_fidwind` | solver (`BB_1e4`, $w=1.0$, $P_{\rm gen,20}=0.1$) | `232.94` | `6.51e-14` | `6.35e-13` | `4.43e-14` | `4.02e-16` |
+| `computed_BB1e4_WHB11_nowind` | solver (`BB_1e4`, $w=0.0$, $P_{\rm gen,20}=0.1$) | `232.94` | `1.07e-13` | `1.53e-9` | `1.44e-9` | `1.24e-10` |
+| `computed_BB1e4_adyn1_fidwind` | solver (`BB_1e4`, $\alpha_{\rm dyn}=1.0$, $w=1.0$) | `152.33` | `1.41e-11` | `3.23e-11` | `1.63e-12` | `1.48e-14` |
+| `computed_BB1e5_WHB11_fidwind` | solver (`BB_1e5`, $w=1.0$) | `9,976.53` | `0.00` | `0.00` | `9.67e-113` | `8.75e-68` |
+| `ref_DFM14_J300_fidwind` | fixed benchmark ($w=1.0$) | `300.00` | `1.03e-16` | `4.14e-14` | `3.66e-15` | `3.56e-17` |
+| `ref_DFM14_J300_nowind` | fixed benchmark ($w=0.0$) | `300.00` | `1.05e-16` | `1.04e-10` | `2.09e-10` | `2.29e-11` |
+| `ref_pessimistic_J1000_fesc05` | fixed bracket ($f_{\rm esc}=0.5, w=1.5$) | `1,000.00` | `0.00` | `4.94e-48` | `2.31e-41` | `1.47e-40` |
 
-Deterministic birth-mass distributions (`0.2 dex` bins, $10^3\text{–}10^7\,M_\odot$, integrated over the ST HMF and Bullock et al. 2001 lognormal spin distribution, Haemmerlé 2021 `arXiv:2010.08229v1` Table 1 GR cap):
-- `z10_facc10_GRcap`: `100.00%` in $[10^4, 10^6]\,M_\odot$, `(p16, med, p84) = (5.05, 5.41, 5.55)` dex.
-- `z15_facc10_GRcap`: `99.98%` in $[10^4, 10^6]\,M_\odot$, `(4.80, 5.13, 5.48)` dex.
-- `z20_facc10_GRcap`: `99.80%` in $[10^4, 10^6]\,M_\odot$, `(4.58, 4.92, 5.29)` dex.
-- `z15_facc1_GRcap`: `99.91%` in $[10^4, 10^6]\,M_\odot$, `(4.80, 5.10, 5.31)` dex.
-- `z15_facc47_GRcap`: `99.98%` in $[10^4, 10^6]\,M_\odot$, `(4.80, 5.13, 5.54)` dex.
-- `z15_facc10_noGRcap`: `97.18%` in $[10^4, 10^6]\,M_\odot$, `2.80%` above $10^6\,M_\odot$.
+*Key physical notes:*
+- Enforcing $t_{\rm rad} = t_{\rm wind} = t_{\rm ff}(z)$ cuts `ref_DFM14_J300_fidwind` drastically relative to the superseded mismatched run (`t_rad=10 Myr, t_wind=t_ff`: `4.26e-5` at $z=10$, `2.26e-7` at $z=15$, `3.48e-10` at $z=20$, `1.93e-13` at $z=25$) and produces a non-monotonic peak near $z\approx 15$ (falling $t_{\rm ff}(z)$ raises $Q_{\rm LW}(t_{\rm ff})$ and shrinks $r_s$ while massive neighbors become exponentially rarer at higher $z$).
+- Common-time sensitivity at `ref_DFM14_J300_fidwind` (unrecalibrated $f_\star = 0.05$; DFM14 Appendix B cautions that evaluating at shorter times without lowering $f_\star$ overproduces the $z=8$ UV-LF): common `t=10 Myr` gives `7.17e-4` ($z=10$), `6.42e-6` ($z=15$), `1.15e-8` ($z=20$), `5.43e-12` ($z=25$); common `t=4 Myr` gives `6.97e-3`, `1.93e-4`, `1.32e-6`, `2.89e-9`.
+- Our deterministic $\sigma_{\rm LW}=0$, single-neighbor common-$t_{\rm ff}$ snapshots lie well below DFM14 Fig. 4 (`10^-10`–`10^-5` at $z=10$, `10^-12`–`10^-7` at $z=20$), which additionally includes $\sigma_{\rm LW}=0.4\text{ dex}$ lognormal luminosity scatter, multi-neighbor flux summation, and lower $J_{\rm crit}=30,100$ cases.
+- Winds suppress `ref_DFM14_J300` by `1.02×` ($z=10$, dominated by $M>10^{13}\,M_\odot$ where $r_{\rm LW}\gg r_s$), `2,503×` ($z=15$), `5.70×10^4×` ($z=20$), and `6.45×10^5×` ($z=25$). (`computed_BB1e4_WHB11_lowwind` exceeds `nowind` at $z=15$ solely because it also raises $P_{\rm gen}(z=20)$ from `0.1` to `0.3`.) Using the solver's computed dynamical-heating threshold (`alpha_dyn=1.0`, `J_crit=152.33`) replaces the prior ad-hoc `dyn_boost=1e-4` and raises `BB_1e4` snapshots by `51×`–`217×` relative to `alpha_dyn=0`.
+
+**Conditional Capped Seed-Mass Illustrations (`0.2 dex` bins, $10^3\text{–}10^7\,M_\odot$):**
+Reported explicitly as **separate illustrations conditional on** the assumed hot collapse track (`BB_1e5, WHB11, J21=3e4, z=15, dln_n=0.02`, giving `T_eq(10^4 cm^-3) = 7,721.44 K`), assumed `f_acc`, `t_KH = 2 Myr`, Bullock+2001 spin-inflow scaling, and halo weights — **not** as unconditional cosmological $P(M_{\rm seed}\mid z)$ predictions. Primary rows weight each halo mass by $(\mathrm{d}n_{\rm ST}/\mathrm{d}\ln M_h)\,P_{\rm cand}(M_h, z)$ using `computed_BB1e4_WHB11_fidwind` at common $t_{\rm ff}(z)$; unweighted ST-prior rows are shown alongside for comparison:
+- `z10_facc10_GRcap_Pcand` ($w_{\rm tot}=6.51\times 10^{-14}$): `100.00%` in $[10^4, 10^6]\,M_\odot$, `(p16, med, p84) = (5.07, 5.42, 5.56)` dex.
+- `z15_facc10_GRcap_Pcand` ($w_{\rm tot}=6.35\times 10^{-13}$): `99.98%` in $[10^4, 10^6]\,M_\odot$, `(4.81, 5.15, 5.49)` dex.
+- `z20_facc10_GRcap_Pcand` ($w_{\rm tot}=4.43\times 10^{-14}$): `99.81%` in $[10^4, 10^6]\,M_\odot$, `(4.59, 4.93, 5.31)` dex.
+- `z15_facc1_GRcap_Pcand`: `99.91%` in $[10^4, 10^6]\,M_\odot$, `(4.81, 5.11, 5.32)` dex.
+- `z15_facc47_GRcap_Pcand`: `99.98%` in $[10^4, 10^6]\,M_\odot$, `(4.81, 5.15, 5.57)` dex.
+- `z15_facc10_noGRcap_Pcand`: `96.39%` in $[10^4, 10^6]\,M_\odot$, `3.59%` above $10^6\,M_\odot$, `(4.81, 5.15, 5.57)` dex.
+- `z15_facc10_GRcap_STonly` ($w_{\rm tot}=4.15$): `99.98%` in $[10^4, 10^6]\,M_\odot$, `(4.80, 5.13, 5.48)` dex.
+- `z15_facc10_noGRcap_STonly`: `97.18%` in $[10^4, 10^6]\,M_\odot$, `2.80%` above $10^6\,M_\odot$, `(4.80, 5.13, 5.54)` dex.
 
 ---
 

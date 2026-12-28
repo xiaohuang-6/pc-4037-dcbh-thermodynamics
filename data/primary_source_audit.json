@@ -148,7 +148,7 @@
       "computed_value": 8.913e-10,
       "id": "CALC-14",
       "locator": "Eq. (8), p. 7",
-      "note": "WHB17 Eq.(8) zero-IR asymptote 10^-9.05=8.913e-10 s^-1 vs our independent solver 9.022e-09 s^-1 (ratio 10.123; expected O(1) shift from Galli+98 vs Glover+15 rates).",
+      "note": "WHB17 Eq.(8) zero-IR asymptote 10^-9.05=8.913e-10 s^-1 vs our one-zone solver 9.022e-09 s^-1 at dln_n=0.02 (model-to-model ratio 10.123; dln_n=0.005 refinement band [9.038, 9.668]). Reported strictly as a comparison between distinct one-zone models without isolating individual rate updates at fixed conditions.",
       "printed_value": 8.913e-10,
       "rel_diff": 0.0,
       "rel_tol": 0.0001,

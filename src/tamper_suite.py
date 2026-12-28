@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""22 real mathematical, astrophysical, and manifest tamper tests for PC-004037.
+"""26 real mathematical, astrophysical, and manifest tamper tests for PC-004037.
 
 Every test copies or mutates a real invariant and confirms the corresponding
 checker strictly REJECTS the tampered input.
@@ -50,6 +50,24 @@ def run_tamper_suite():
         assert abs(d["cosmology"]["hmf_mass_fraction_1em6_1e16_ST"] - 1.0) < 0.30
         assert d["one_zone_convergence"]["T_1e4_rel_diff"] < 2e-2
         assert d["one_zone_convergence"]["Jcrit_rel_diff"] < 0.12
+        # Multi-level refinement study bounds and hot/cold audit invariants
+        for rs in d["j_crit_refinement_study"]:
+            assert rs["band_lo"] <= rs["J_dln0005"] <= rs["band_hi"]
+            assert rs["U_GCI"] >= 0.0
+            assert rs["env_lo"] <= rs["env_hi"]
+        assert len(d["hot_cold_refinement_audit"]) >= 4
+        hc_map = {h["label"]: h for h in d["hot_cold_refinement_audit"]}
+        assert hc_map["subcritical_J1"]["stable_3500K"] is True
+        assert hc_map["supercritical_J3e4"]["stable_3500K"] is True
+        # Common time history enforced on every candidate snapshot row
+        for s in d["n_dcbh_candidate_snapshots"]:
+            for row in s["curve"]:
+                assert row["t_common_Myr"] > 0.0
+                assert row["n_cand_snapshot_cMpc3"] >= 0.0
+        # WHB17 model-comparison band ordered and explicitly labeled
+        wmc = d["whb17_model_comparison"]
+        assert wmc["ratio_band_lo"] <= wmc["ratio_dln0005"] <= wmc["ratio_band_hi"]
+        assert "not an isolated test" in wmc["interpretation"].lower()
         # Monotonic redshift ordering of cosmic age and growth factor
         grid = d["hmf_redshift_grid"]
         for i in range(len(grid) - 1):
@@ -70,18 +88,21 @@ def run_tamper_suite():
         dh = d["dynamical_heating_ablation"]
         for i in range(len(dh) - 1):
             assert dh[i]["J_crit_BB1e5"] >= dh[i + 1]["J_crit_BB1e5"]
-        # No-wind n_DCBH >= with-wind n_DCBH at every z
-        sc = {s["scenario"]: s["curve"] for s in d["n_dcbh_scenarios"]}
-        for rw, rn in zip(sc["fiducial_DFM14_J300"], sc["fiducial_no_winds"]):
-            assert rn["n_DCBH_cMpc3"] >= rw["n_DCBH_cMpc3"]
+        # No-wind n_cand_snapshot >= with-wind n_cand_snapshot at every z (same computed J_crit)
+        sc = {s["scenario"]: s["curve"] for s in d["n_dcbh_candidate_snapshots"]}
+        for rw, rn in zip(sc["ref_DFM14_J300_fidwind"], sc["ref_DFM14_J300_nowind"]):
+            assert rn["n_cand_snapshot_cMpc3"] >= rw["n_cand_snapshot_cMpc3"]
+        for rw, rn in zip(sc["computed_BB1e4_WHB11_fidwind"], sc["computed_BB1e4_WHB11_nowind"]):
+            assert rn["n_cand_snapshot_cMpc3"] >= rw["n_cand_snapshot_cMpc3"]
         # Seed mass histogram normalization, non-negativity, quantile ordering, and GR cap bound
-        for sm in d["seed_mass_distributions"]:
+        for sm in d["seed_mass_conditional_illustrations"]:
             h = sm["bins_0p2dex_1e3_1e7"]
             assert len(h) == 20 and all(v >= 0.0 for v in h)
-            assert abs(sum(h) - 1.0) < 1e-6
-            assert sm["p16_log10M"] <= sm["median_log10M"] <= sm["p84_log10M"]
-            if sm["gr_cap"]:
-                assert sm["frac_above_1e6"] < 1e-12
+            if sm["has_nonzero_weight"]:
+                assert abs(sum(h) - 1.0) < 1e-6
+                assert sm["p16_log10M"] <= sm["median_log10M"] <= sm["p84_log10M"]
+                if sm["gr_cap"]:
+                    assert sm["frac_above_1e6"] < 1e-12
         # Baryon streaming never lowers minimum halo mass
         for row in d["baryon_streaming_vbc"]:
             assert row["M_min_H2_ratio"] >= 1.0 and row["M_min_ACH_ratio"] >= 1.0
@@ -116,11 +137,15 @@ def run_tamper_suite():
     t("T09_WHB11_above_DB96_Jcrit", lambda: mut(lambda d: [r.update(J_crit_3500K_cf025=1.0e6) for r in d["j_crit_matrix"] if r["spectrum"] == "BB_1e5" and r["shielding"] == "WHB11"]))
     t("T10_soft_exceeds_hard_Jcrit", lambda: mut(lambda d: [r.update(J_crit_3500K_cf025=1.0e6) for r in d["j_crit_matrix"] if r["spectrum"] == "BB_1e4" and r["shielding"] == "WHB11"]))
     t("T11_dyn_heating_increases_Jcrit", lambda: mut(lambda d: d["dynamical_heating_ablation"][-1].update(J_crit_BB1e5=1.0e6)))
-    t("T12_winds_enhance_nDCBH", lambda: mut(lambda d: d["n_dcbh_scenarios"][2]["curve"][1].update(n_DCBH_cMpc3=0.0)))
-    t("T13_seed_hist_unnormalized", lambda: mut(lambda d: d["seed_mass_distributions"][0]["bins_0p2dex_1e3_1e7"].__setitem__(5, 0.99)))
-    t("T14_GR_cap_violated_above_1e6", lambda: mut(lambda d: d["seed_mass_distributions"][0].update(frac_above_1e6=0.05)))
+    t("T12_winds_enhance_n_cand", lambda: mut(lambda d: d["n_dcbh_candidate_snapshots"][6]["curve"][1].update(n_cand_snapshot_cMpc3=0.0)))
+    t("T13_seed_hist_unnormalized", lambda: mut(lambda d: d["seed_mass_conditional_illustrations"][6]["bins_0p2dex_1e3_1e7"].__setitem__(5, 0.99)))
+    t("T14_GR_cap_violated_above_1e6", lambda: mut(lambda d: d["seed_mass_conditional_illustrations"][6].update(frac_above_1e6=0.05)))
     t("T15_baryon_streaming_lowers_Mmin", lambda: mut(lambda d: d["baryon_streaming_vbc"][1].update(M_min_H2_ratio=0.5)))
     t("T16_subcritical_track_hot", lambda: mut(lambda d: d["collapse_tracks"][0].update(atomic_cooling_hot=True)))
+    t("T16b_refinement_band_excludes_fine", lambda: mut(lambda d: d["j_crit_refinement_study"][2].update(band_lo=1.0e6)))
+    t("T16c_negative_GCI_uncertainty", lambda: mut(lambda d: d["j_crit_refinement_study"][2].update(U_GCI=-10.0)))
+    t("T16d_nonpositive_common_time", lambda: mut(lambda d: d["n_dcbh_candidate_snapshots"][0]["curve"][0].update(t_common_Myr=-1.0)))
+    t("T16e_whb17_comparison_band_broken", lambda: mut(lambda d: d["whb17_model_comparison"].update(ratio_band_lo=999.0)))
 
     # 17-19: Symbolic, Arb & Primary-source tamper checks
     def chk_sym(s):

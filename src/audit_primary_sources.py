@@ -185,14 +185,15 @@ def run_audit():
         f"(E0*nu*1Msun/mp)^0.2 * (1 Myr)^0.4 = {rs_kpc:.4f} kpc vs printed 3e-2 kpc (2.7% rounding).",
     )
 
-    # CALC-14: Live cross-check of Haemmerle 2021 Table 1 GR cap monotonic scaling & C++17 WHB17 ratio
+    # CALC-14: Live cross-check of WHB17 Eq.(8) zero-IR asymptote (model-to-model comparison)
     assert DCBH_JSON.is_file()
     cpp = json.loads(DCBH_JSON.read_text(encoding="utf-8"))
     khm0 = cpp["critical_curve_kLW_kHm"][0]
+    wmc = cpp["whb17_model_comparison"]
     add_calc(
         "CALC-14", "Wolcott-Green, Haiman & Bryan 2017 (arXiv:1609.02142)", "Eq. (8), p. 7",
         round(khm0["k_LW_crit_WHB17_eq8"], 13), round(10 ** -9.05, 13), 1e-4,
-        f"WHB17 Eq.(8) zero-IR asymptote 10^-9.05={10**-9.05:.3e} s^-1 vs our independent solver {khm0['k_LW_crit_numerical']:.3e} s^-1 (ratio {khm0['ratio_num_over_WHB17']:.3f}; expected O(1) shift from Galli+98 vs Glover+15 rates).",
+        f"WHB17 Eq.(8) zero-IR asymptote 10^-9.05={10**-9.05:.3e} s^-1 vs our one-zone solver {khm0['k_LW_crit_numerical']:.3e} s^-1 at dln_n=0.02 (model-to-model ratio {khm0['ratio_num_over_WHB17']:.3f}; dln_n=0.005 refinement band [{wmc['ratio_band_lo']:.3f}, {wmc['ratio_band_hi']:.3f}]). Reported strictly as a comparison between distinct one-zone models without isolating individual rate updates at fixed conditions.",
     )
 
     manual_only = [

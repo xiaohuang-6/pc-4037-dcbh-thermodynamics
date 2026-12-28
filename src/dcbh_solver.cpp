@@ -7,22 +7,25 @@
 //      + Press-Schechter, Sheth-Tormen (1999/2002), and Tinker et al. (2008)
 //      halo mass functions + Barkana & Loeb (2001) virial scaling + baryon
 //      streaming velocity (v_bc) minimum-mass shift.
-//   2. Stiff-stable implicit backward-Euler (3x3 damped Newton + H-/H2+ QSSA)
+//   2. Stiff-stable exponential-Euler chemical subcycling (H-/H2+ QSSA) +
+//      1D implicit backward-Euler Newton for ln(T)
 //      one-zone primordial chemical & thermodynamic free-fall collapse network
 //      (Shang, Bryan & Haiman 2010 Appendix A; Martin, Schwarz & Mandy 1996;
 //      Galli & Palla 1998; Cen 1992; Glover & Abel 2008; Ripamonti & Abel 2004)
 //      with WHB11 Eq.(10), DB96 Eq.(9)/(37), legacy DB96-like (1+x)^(-0.75),
 //      and optically thin self-shielding modes.
 //   3. Exact J_crit bisection across T4/T5/T3e4/flat spectra, spectrum-
-//      independent (k_LW, k_H-) critical curve (Wolcott-Green et al. 2017),
-//      dynamical-heating ablation (Wise et al. 2019), metallicity fine-structure
-//      + dust cooling ablation, microphysics ablations, and dln(n) convergence.
-//   4. Deterministic cosmic DCBH number density n_DCBH(z) following Dijkstra,
-//      Ferrara & Mesinger (2014) clustered-neighbor LW & SN-wind pollution
-//      framework across optimistic/fiducial/pessimistic/dynamical-heating
-//      brackets, plus birth-mass distribution P(M_seed | z) in 0.2 dex bins
-//      from 10^3 to 10^7 M_sun incorporating SMS critical accretion and
-//      Haemmerle (2021) general-relativistic instability ceiling.
+//      independent (k_LW, k_H-) critical curve (Wolcott-Green et al. 2017,
+//      reported as a model-to-model comparison), dynamical-heating ablation
+//      (Wise et al. 2019), metallicity fine-structure + dust cooling ablation,
+//      microphysics ablations, and 4-level dln(n) refinement uncertainty study
+//      (including hot/cold classification stability).
+//   4. Deterministic eligible candidate-halo snapshot density following
+//      Dijkstra, Ferrara & Mesinger (2014) with a common time history t_eval
+//      for BOTH radiation and SN winds (primary: t_eval = t_ff(z)), using
+//      computed J_crit thresholds, plus conditional seed-mass illustrations
+//      in 0.2 dex bins from 10^3 to 10^7 M_sun (both candidate-probability
+//      weighted and unweighted ST-HMF prior) with Haemmerle (2021) GR cap.
 
 #include <algorithm>
 #include <array>
@@ -1092,39 +1095,46 @@ double find_kLW_crit(ChemConfig cfg, double k_Hm, double T_thresh = 3500.0) {
 }
 
 // =========================================================================
-// 3. Clustered-Neighbor DCBH Number Density (DFM14 framework) & Seed Mass
+// 3. Eligible Candidate-Halo Snapshots (DFM14 Common-Time) & Seed-Mass Illustrations
 // =========================================================================
 struct DFMScenario {
   std::string name;
+  std::string threshold_source; // e.g. "computed_BB1e4_WHB11" or "fixed_DFM14_ref"
   double J_crit;
   double f_esc_LW;
   double f_star;
-  double wind_scale;      // 1.0 = DFM14 Eq.(5), 0.0 = no winds, 2.0 = strong winds
-  double P_gen_z10;       // Trenti & Stiavelli (2009) genetic pristine fraction
+  double wind_scale;      // 1.0 = DFM14 Eq.(5), 0.0 = no winds, 1.5 = strong winds
+  double P_gen_z10;       // Trenti & Stiavelli (2007/2009) genetic pristine fraction
   double P_gen_z20;
-  double dyn_boost;       // extra fraction assisted by rapid dynamical heating
 };
 
-// DFM14 Eq.(5) outflow radius (physical kpc) at t_ff(z)
-double dfm_wind_radius_pkpc(const Cosmology& cosmo, double M_Msun, double z, double f_star, double wind_scale) {
-  if (wind_scale <= 0.0) return 0.0;
-  double M_star = f_star * (cosmo.Ob / cosmo.Om) * M_Msun;
+// Virial-overdensity halo free-fall time in Myr (DFM14: ~83 * ((1+z)/11)^(-3/2) Myr)
+double halo_t_ff_Myr(const Cosmology& cosmo, double z) {
   double rho_mz = cosmo.rho_c0 * cosmo.Om * std::pow(1.0 + z, 3.0);
-  // DFM14 footnote 4: n = 60 * Omega_b * rho_crit * (1+z)^3 / m_p (~0.021 [(1+z)/11]^3 cm^-3)
-  double n_wind = 60.0 * cosmo.Ob * cosmo.rho_c0 * std::pow(1.0 + z, 3.0) / M_P;
-  double t_ff_Myr = std::sqrt(3.0 * PI / (32.0 * G_CGS * cosmo.Delta_c(z) * rho_mz)) / (1.0e6 * YR_S);
-  // DFM14 Eq.(5): r_s = 3e-2 * (M_star/Msun)^(1/5) * n^(-1/5) * t_6^(2/5) kpc
-  double r_kpc = wind_scale * 3.0e-2 * std::pow(M_star, 0.2) * std::pow(std::max(1.0e-6, n_wind), -0.2) * std::pow(t_ff_Myr, 0.4);
-  return r_kpc;
+  return std::sqrt(3.0 * PI / (32.0 * G_CGS * cosmo.Delta_c(z) * rho_mz)) / (1.0e6 * YR_S);
 }
 
-// DFM14 Eqs.(6)-(8): single-source LW intensity J_21(r_pkpc, M, z) for an active starburst
-// (t_burst = 10 Myr representative young-burst age; DFM14 Eq.(6) drops sharply past 4 Myr).
-double dfm_J21_single(const Cosmology& cosmo, double M_Msun, double r_pkpc, double z, double f_star, double f_esc_LW) {
+// DFM14 Eq.(5) outflow radius (physical kpc) at explicit common time t_eval_Myr.
+// Monotonically increasing in t_eval_Myr (scales as t^(2/5)).
+double dfm_wind_radius_pkpc(const Cosmology& cosmo, double M_Msun, double z,
+                            double f_star, double wind_scale, double t_eval_Myr) {
+  if (wind_scale <= 0.0 || t_eval_Myr <= 0.0) return 0.0;
   double M_star = f_star * (cosmo.Ob / cosmo.Om) * M_Msun;
-  double t_burst_Myr = 10.0;
+  // DFM14 footnote 4: n = 60 * Omega_b * rho_crit * (1+z)^3 / m_p (~0.021 [(1+z)/11]^3 cm^-3)
+  double n_wind = 60.0 * cosmo.Ob * cosmo.rho_c0 * std::pow(1.0 + z, 3.0) / M_P;
+  // DFM14 Eq.(5): r_s = 3e-2 * (M_star/Msun)^(1/5) * n^(-1/5) * t_6^(2/5) kpc
+  return wind_scale * 3.0e-2 * std::pow(M_star, 0.2)
+         * std::pow(std::max(1.0e-6, n_wind), -0.2) * std::pow(t_eval_Myr, 0.4);
+}
+
+// DFM14 Eqs.(6)-(8): single-source LW intensity J_21(r_pkpc, M, z, t_eval_Myr)
+// evaluated at explicit time t_eval_Myr. Because Q_LW(t) is strictly decreasing in t,
+// requiring J_21(r, M, z, t_eval) >= J_crit guarantees J_21(t) >= J_crit for all t in [0, t_eval].
+double dfm_J21_single(const Cosmology& cosmo, double M_Msun, double r_pkpc, double z,
+                      double f_star, double f_esc_LW, double t_eval_Myr) {
+  double M_star = f_star * (cosmo.Ob / cosmo.Om) * M_Msun;
   // Exact DFM14 Eq.(6): <Q_LW(t)> = Q0 * (1 + t_6/4)^(-3/2) * exp(-t_6/300), Q0 = 1e47 s^-1 Msun^-1
-  double Q_LW = 1.0e47 * std::pow(1.0 + t_burst_Myr / 4.0, -1.5) * std::exp(-t_burst_Myr / 300.0);
+  double Q_LW = 1.0e47 * std::pow(1.0 + t_eval_Myr / 4.0, -1.5) * std::exp(-t_eval_Myr / 300.0);
   double h_nu_mean = 12.4 * EV_ERG;
   double dnu_LW = (13.6 - 11.2) * EV_ERG / 6.62607015e-27;
   double L_LW = (h_nu_mean / dnu_LW) * Q_LW * f_esc_LW * M_star; // erg s^-1 Hz^-1
@@ -1138,123 +1148,202 @@ double dfm_J21_single(const Cosmology& cosmo, double M_Msun, double r_pkpc, doub
   return J / 1.0e-21;
 }
 
-// Deterministic semi-analytic DFM14 clustered survival integral:
-// P_DCBH_env(z) = [1 - exp(-lam_LW)] * exp(-lam_pollute) * P_gen(z)
-// where lam_LW integrates clustered star-forming neighbors whose r_LW(M,J_crit) > max(r_vir, r_s(M))
-// and lam_pollute integrates neighbors whose metal wind bubble reaches the target halo within t_ff.
-struct DFMResult {
-  double n_ACH_ST = 0.0;
+// Precomputed neighbor mass-bin table so mass-dependent candidate probability
+// P_cand(M_host, z) can be integrated efficiently and identically (DFM14 Eq.15).
+struct DFMNeighborNode {
+  double wM_dndln_eps;
+  double bM;
+  double r_vir_M;
+  double r_wind;
+  double r_inner;
+  double r_LW;
+};
+
+struct DFMNeighborTable {
+  double z = 0.0;
+  double M4 = 0.0;
+  double M_max = 1.0e14;
+  double t_rad_Myr = 0.0;
+  double t_wind_Myr = 0.0;
+  double P_gen_M4 = 0.0;
+  double eps_DC = 0.1;
+  GLRule gR;
+  std::vector<DFMNeighborNode> nodes;
+};
+
+DFMNeighborTable build_dfm_neighbor_table(const Cosmology& cosmo, double z, const DFMScenario& sc,
+                                          double t_rad_Myr, double t_wind_Myr, double M_max = 1.0e14) {
+  DFMNeighborTable tab;
+  tab.z = z;
+  tab.M4 = cosmo.M_min_Tvir_Msun(1.0e4, z, 1.22);
+  tab.M_max = M_max;
+  tab.t_rad_Myr = t_rad_Myr;
+  tab.t_wind_Myr = t_wind_Myr;
+  tab.gR = make_gauss_legendre(24);
+
+  // Genetic pristine fraction interpolated linearly in log10 between z=10 and z=20
+  // (DFM14 Eq. 16 approximation: evaluated at M_4(z)).
+  double t_z = std::clamp((z - 10.0) / 10.0, 0.0, 1.5);
+  double log_Pgen = std::log10(sc.P_gen_z10) * (1.0 - t_z) + std::log10(sc.P_gen_z20) * t_z;
+  tab.P_gen_M4 = std::clamp(std::pow(10.0, log_Pgen), 1.0e-4, 1.0);
+
+  double llo = std::log(tab.M4), lhi = std::log(M_max);
+  // Composite Gauss-Legendre (16 sub-intervals x 16-pt = 256 nodes) resolves the
+  // steep r_LW(M) > r_inner(M) turn-on cleanly across 6-7 decades in halo mass.
+  const int n_pan = 16;
+  const double dpan = (lhi - llo) / static_cast<double>(n_pan);
+  GLRule gM = make_gauss_legendre(16);
+  tab.nodes.reserve(static_cast<std::size_t>(n_pan) * gM.x.size());
+
+  for (int ip = 0; ip < n_pan; ++ip) {
+    double a = llo + static_cast<double>(ip) * dpan;
+    double b = a + dpan;
+    for (std::size_t im = 0; im < gM.x.size(); ++im) {
+      double lnM = 0.5 * (b - a) * gM.x[im] + 0.5 * (b + a);
+      double wM = 0.5 * (b - a) * gM.w[im];
+      double M = std::exp(lnM);
+      double sigM = 0.0, jacM = 0.0;
+      cosmo.sigma_and_dlnsiginv_dlnM(M, z, sigM, jacM);
+      double dndln = (cosmo.rho_m0_Msun_Mpc3 / M) * Cosmology::f_ST(sigM) * jacM;
+      double bM = Cosmology::bias_ST(sigM);
+
+      double r_vir_M = cosmo.r_vir_kpc(M, z);
+      double r_wind = dfm_wind_radius_pkpc(cosmo, M, z, sc.f_star, sc.wind_scale, t_wind_Myr);
+      double r_inner = std::max(r_vir_M, r_wind);
+
+      double r_lo = 0.05, r_hi = 2000.0;
+      double r_LW = 0.0;
+      if (dfm_J21_single(cosmo, M, r_lo, z, sc.f_star, sc.f_esc_LW, t_rad_Myr) >= sc.J_crit) {
+        double ra_b = std::log(r_lo), rb_b = std::log(r_hi);
+        for (int it = 0; it < 32; ++it) {
+          double m = 0.5 * (ra_b + rb_b);
+          if (dfm_J21_single(cosmo, M, std::exp(m), z, sc.f_star, sc.f_esc_LW, t_rad_Myr) >= sc.J_crit) ra_b = m;
+          else rb_b = m;
+        }
+        r_LW = std::exp(0.5 * (ra_b + rb_b));
+      }
+      tab.nodes.push_back({wM * tab.eps_DC * dndln, bM, r_vir_M, r_wind, r_inner, r_LW});
+    }
+  }
+  return tab;
+}
+
+struct DFMCandProb {
   double lam_LW = 0.0;
   double lam_pollute = 0.0;
   double P_LW = 0.0;
   double P_clean_wind = 0.0;
   double P_gen = 0.0;
-  double n_DCBH_cMpc3 = 0.0;
-  double M4_Msun = 0.0;
+  double P_cand = 0.0;
 };
 
-DFMResult eval_dfm_redshift(const Cosmology& cosmo, double z, const DFMScenario& sc) {
-  DFMResult out;
-  double M4 = cosmo.M_min_Tvir_Msun(1.0e4, z, 1.22);
-  out.M4_Msun = M4;
-  out.n_ACH_ST = cosmo.integrate_number_density(M4, 1.0e11, z, "ST", 48);
-
-  double sig4 = 0.0, jac4 = 0.0;
-  cosmo.sigma_and_dlnsiginv_dlnM(M4, z, sig4, jac4);
-  double b4 = Cosmology::bias_ST(sig4);
-
-  // Genetic pristine fraction interpolated linearly in z (DFM14 Sec 2.2: ~1.0 at z=10, ~0.1 at z=20)
-  double t_z = std::clamp((z - 10.0) / 10.0, 0.0, 1.5);
-  double log_Pgen = std::log10(sc.P_gen_z10) * (1.0 - t_z) + std::log10(sc.P_gen_z20) * t_z;
-  out.P_gen = std::clamp(std::pow(10.0, log_Pgen), 1.0e-4, 1.0);
-
-  // Integrate neighbor masses M from M4 to 1e11 Msun (duty cycle eps_DC = 0.1 as in DFM14 fiducial)
-  double eps_DC = 0.1;
-  double llo = std::log(M4), lhi = std::log(1.0e11);
-  GLRule gM = make_gauss_legendre(40);
-  GLRule gR = make_gauss_legendre(24);
+DFMCandProb eval_dfm_prob_at_mass(const Cosmology& cosmo, const DFMNeighborTable& tab, double M_host) {
+  double sigH = 0.0, jacH = 0.0;
+  cosmo.sigma_and_dlnsiginv_dlnM(M_host, tab.z, sigH, jacH);
+  double bH = Cosmology::bias_ST(sigH);
+  double Dz = cosmo.D_z(tab.z);
   double lam_LW = 0.0;
   double lam_pol = 0.0;
 
-  for (std::size_t im = 0; im < gM.x.size(); ++im) {
-    double lnM = 0.5 * (lhi - llo) * gM.x[im] + 0.5 * (lhi + llo);
-    double wM = 0.5 * (lhi - llo) * gM.w[im];
-    double M = std::exp(lnM);
-    double sigM = 0.0, jacM = 0.0;
-    cosmo.sigma_and_dlnsiginv_dlnM(M, z, sigM, jacM);
-    double dndln = (cosmo.rho_m0_Msun_Mpc3 / M) * Cosmology::f_ST(sigM) * jacM;
-    double bM = Cosmology::bias_ST(sigM);
-
-    // Maximum physical radius where single neighbor achieves J_21 >= J_crit
-    double r_vir_M = cosmo.r_vir_kpc(M, z);
-    double r_wind = dfm_wind_radius_pkpc(cosmo, M, z, sc.f_star, sc.wind_scale);
-    double r_inner = std::max(r_vir_M, r_wind);
-
-    // Solve J_21(r_max) = J_crit via quick analytic inverse + bisection for f_mod
-    double r_lo = 0.1, r_hi = 500.0;
-    double r_LW = 0.0;
-    if (dfm_J21_single(cosmo, M, r_lo, z, sc.f_star, sc.f_esc_LW) >= sc.J_crit) {
-      double a = std::log(r_lo), b = std::log(r_hi);
-      for (int it = 0; it < 28; ++it) {
-        double m = 0.5 * (a + b);
-        if (dfm_J21_single(cosmo, M, std::exp(m), z, sc.f_star, sc.f_esc_LW) >= sc.J_crit) a = m;
-        else b = m;
-      }
-      r_LW = std::exp(0.5 * (a + b));
-    }
-
-    // Two-point correlation xi(r) ~ b4 * bM * xi_mm(r_cMpc), with nonlinear close-pair boost
+  for (const auto& nd : tab.nodes) {
+    if (nd.r_wind <= nd.r_vir_M && nd.r_LW <= nd.r_inner) continue;
     auto one_plus_xi = [&](double r_pkpc) {
-      double r_cMpc = r_pkpc * (1.0 + z) / 1000.0;
-      double Dz = cosmo.D_z(z);
+      double r_cMpc = r_pkpc * (1.0 + tab.z) / 1000.0;
       double s2r = cosmo.sigma2_z0_fast(std::max(1.0e-3, r_cMpc)) * Dz * Dz;
-      double xi_lin = b4 * bM * std::sqrt(s2r);
+      double xi_lin = bH * nd.bM * std::sqrt(s2r);
       return 1.0 + std::min(500.0, xi_lin * (1.0 + std::pow(0.05 / std::max(1.0e-3, r_cMpc), 0.9)));
     };
-
-    // Wind pollution integral over r in [r_vir_M, r_wind]
-    if (r_wind > r_vir_M) {
-      double ra = std::log(r_vir_M), rb = std::log(r_wind);
+    if (nd.r_wind > nd.r_vir_M) {
+      double ra = std::log(nd.r_vir_M), rb = std::log(nd.r_wind);
       double v_pol = 0.0;
-      for (std::size_t ir = 0; ir < gR.x.size(); ++ir) {
-        double lr = 0.5 * (rb - ra) * gR.x[ir] + 0.5 * (rb + ra);
-        double wr = 0.5 * (rb - ra) * gR.w[ir];
+      for (std::size_t ir = 0; ir < tab.gR.x.size(); ++ir) {
+        double lr = 0.5 * (rb - ra) * tab.gR.x[ir] + 0.5 * (rb + ra);
+        double wr = 0.5 * (rb - ra) * tab.gR.w[ir];
         double rp = std::exp(lr);
-        double rc = rp * (1.0 + z) / 1000.0;
+        double rc = rp * (1.0 + tab.z) / 1000.0;
         v_pol += wr * (4.0 * PI * rc * rc * rc) * one_plus_xi(rp);
       }
-      lam_pol += wM * eps_DC * dndln * v_pol;
+      lam_pol += nd.wM_dndln_eps * v_pol;
     }
-
-    // Clean LW irradiation integral over r in [r_inner, r_LW]
-    if (r_LW > r_inner) {
-      double ra = std::log(r_inner), rb = std::log(r_LW);
+    if (nd.r_LW > nd.r_inner) {
+      double ra = std::log(nd.r_inner), rb = std::log(nd.r_LW);
       double v_lw = 0.0;
-      for (std::size_t ir = 0; ir < gR.x.size(); ++ir) {
-        double lr = 0.5 * (rb - ra) * gR.x[ir] + 0.5 * (rb + ra);
-        double wr = 0.5 * (rb - ra) * gR.w[ir];
+      for (std::size_t ir = 0; ir < tab.gR.x.size(); ++ir) {
+        double lr = 0.5 * (rb - ra) * tab.gR.x[ir] + 0.5 * (rb + ra);
+        double wr = 0.5 * (rb - ra) * tab.gR.w[ir];
         double rp = std::exp(lr);
-        double rc = rp * (1.0 + z) / 1000.0;
+        double rc = rp * (1.0 + tab.z) / 1000.0;
         v_lw += wr * (4.0 * PI * rc * rc * rc) * one_plus_xi(rp);
       }
-      lam_LW += wM * eps_DC * dndln * v_lw;
+      lam_LW += nd.wM_dndln_eps * v_lw;
     }
   }
-
+  DFMCandProb out;
   out.lam_LW = lam_LW;
   out.lam_pollute = lam_pol;
-  out.P_LW = 1.0 - std::exp(-lam_LW);
+  out.P_LW = -std::expm1(-lam_LW);
   out.P_clean_wind = std::exp(-lam_pol);
-  double P_eff = std::min(1.0, out.P_LW * out.P_clean_wind * out.P_gen + sc.dyn_boost * out.P_clean_wind * out.P_gen);
-  out.n_DCBH_cMpc3 = out.n_ACH_ST * P_eff;
+  out.P_gen = tab.P_gen_M4;
+  out.P_cand = out.P_LW * out.P_clean_wind * out.P_gen;
   return out;
 }
 
-// Birth-mass distribution P(M_seed | z) in 20 bins (0.2 dex from 10^3 to 10^7 M_sun)
-// Deterministic Gauss-Legendre over halo mass M_h in [M4, 1e10 Msun] and 17-pt Gauss-Hermite
-// over Bullock+2001 lognormal halo spin parameter (lambda_0 = 0.035, sigma_ln = 0.5).
+struct DFMResult {
+  double M4_Msun = 0.0;
+  double t_rad_Myr = 0.0;
+  double t_wind_Myr = 0.0;
+  double n_ACH_ST = 0.0;
+  double lam_LW_M4 = 0.0;
+  double lam_pollute_M4 = 0.0;
+  double P_LW_M4 = 0.0;
+  double P_clean_wind_M4 = 0.0;
+  double P_gen_M4 = 0.0;
+  double n_cand_eq16_M4_cMpc3 = 0.0;  // DFM14 Eq.(16) single-mass approx at M4
+  double n_cand_snapshot_cMpc3 = 0.0; // DFM14 Eq.(15) mass-integrated candidate snapshot
+};
+
+DFMResult eval_dfm_redshift(const Cosmology& cosmo, double z, const DFMScenario& sc,
+                            double t_rad_Myr, double t_wind_Myr, double M_max = 1.0e14) {
+  DFMNeighborTable tab = build_dfm_neighbor_table(cosmo, z, sc, t_rad_Myr, t_wind_Myr, M_max);
+  DFMResult out;
+  out.M4_Msun = tab.M4;
+  out.t_rad_Myr = t_rad_Myr;
+  out.t_wind_Myr = t_wind_Myr;
+  out.n_ACH_ST = cosmo.integrate_number_density(tab.M4, M_max, z, "ST", 64);
+
+  DFMCandProb p4 = eval_dfm_prob_at_mass(cosmo, tab, tab.M4);
+  out.lam_LW_M4 = p4.lam_LW;
+  out.lam_pollute_M4 = p4.lam_pollute;
+  out.P_LW_M4 = p4.P_LW;
+  out.P_clean_wind_M4 = p4.P_clean_wind;
+  out.P_gen_M4 = p4.P_gen;
+  out.n_cand_eq16_M4_cMpc3 = out.n_ACH_ST * p4.P_cand;
+
+  // Mass-integrated candidate snapshot (DFM14 Eq.15, with P_gen approximated at M4)
+  double llo = std::log(tab.M4), lhi = std::log(M_max);
+  GLRule gH = make_gauss_legendre(40);
+  double n_int = 0.0;
+  for (std::size_t ih = 0; ih < gH.x.size(); ++ih) {
+    double lnM = 0.5 * (lhi - llo) * gH.x[ih] + 0.5 * (lhi + llo);
+    double wM = 0.5 * (lhi - llo) * gH.w[ih];
+    double Mh = std::exp(lnM);
+    DFMCandProb ph = eval_dfm_prob_at_mass(cosmo, tab, Mh);
+    n_int += wM * cosmo.dndlnM(Mh, z, "ST") * ph.P_cand;
+  }
+  out.n_cand_snapshot_cMpc3 = n_int;
+  return out;
+}
+
+// Conditional capped seed-mass illustrations in 20 bins (0.2 dex from 10^3 to 10^7 M_sun).
+// Deterministic Gauss-Legendre(40) over halo mass M_h in [M4, 1e10 Msun] and 61-point
+// uniform normal quadrature on g in [-4.5, 4.5] representing Bullock+2001 lognormal spin
+// (lambda_0 = 0.035, sigma_ln = 0.5).
+// Conditional on: assumed hot collapse track T_eq(10^4 cm^-3), f_acc, t_KH = 2 Myr,
+// and spin-inflow mapping. Supports weighting by either ST HMF * P_cand(M_h, z) or ST HMF alone.
 struct SeedMassDist {
   std::array<double, 20> hist{}; // normalized probability density per 0.2 dex bin
+  bool has_nonzero_weight = false;
+  double total_weight_cMpc3 = 0.0;
   double frac_1e4_1e6 = 0.0;
   double frac_below_1e4 = 0.0;
   double frac_above_1e6 = 0.0;
@@ -1273,8 +1362,9 @@ double haemmerle_M_GR_cap(double Mdot_Msun_yr) {
   return std::min(5.5e5, val);
 }
 
-SeedMassDist compute_seed_mass_dist(const Cosmology& cosmo, double z, double T_eq, double f_acc, bool use_gr_cap) {
-  // 15-point symmetric Gauss-Hermite-like quadrature on normal variable g in [-4.5, 4.5]
+SeedMassDist compute_seed_mass_dist(const Cosmology& cosmo, double z, double T_eq, double f_acc,
+                                    bool use_gr_cap, const DFMNeighborTable* cand_tab = nullptr) {
+  // 61-point symmetric uniform quadrature on standard normal variable g in [-4.5, 4.5]
   constexpr int NG = 61;
   double dg = 9.0 / (NG - 1);
   double M4 = cosmo.M_min_Tvir_Msun(1.0e4, z, 1.22);
@@ -1293,7 +1383,9 @@ SeedMassDist compute_seed_mass_dist(const Cosmology& cosmo, double z, double T_e
     double lnM = 0.5 * (lhi - llo) * gM.x[im] + 0.5 * (lhi + llo);
     double wM = 0.5 * (lhi - llo) * gM.w[im];
     double Mh = std::exp(lnM);
-    double wt_M = wM * cosmo.dndlnM(Mh, z, "ST");
+    double P_cand = cand_tab ? eval_dfm_prob_at_mass(cosmo, *cand_tab, Mh).P_cand : 1.0;
+    double wt_M = wM * cosmo.dndlnM(Mh, z, "ST") * P_cand;
+    if (wt_M <= 0.0) continue;
     double T_vir = cosmo.T_vir_K(Mh, z, mu);
     // Inflow rate scales weakly with (T_vir / T_eq)^(1/2) modulated by angular momentum spin
     double Mdot_h = Mdot_base * std::pow(T_vir / 1.0e4, 0.5);
@@ -1322,27 +1414,91 @@ SeedMassDist compute_seed_mass_dist(const Cosmology& cosmo, double z, double T_e
       else dist.frac_above_1e6 += w;
     }
   }
-  for (int k = 0; k < 20; ++k) dist.hist[static_cast<std::size_t>(k)] /= w_tot;
-  dist.frac_below_1e4 /= w_tot;
-  dist.frac_1e4_1e6 /= w_tot;
-  dist.frac_above_1e6 /= w_tot;
+  dist.total_weight_cMpc3 = w_tot;
+  if (w_tot > 0.0) {
+    dist.has_nonzero_weight = true;
+    for (int k = 0; k < 20; ++k) dist.hist[static_cast<std::size_t>(k)] /= w_tot;
+    dist.frac_below_1e4 /= w_tot;
+    dist.frac_1e4_1e6 /= w_tot;
+    dist.frac_above_1e6 /= w_tot;
 
-  auto quantile = [&](double q) {
-    double c = 0.0;
-    for (int k = 0; k < 20; ++k) {
-      double p = dist.hist[static_cast<std::size_t>(k)];
-      if (c + p >= q && p > 0.0) {
-        double frac = (q - c) / p;
-        return 3.0 + 0.2 * (k + frac);
+    auto quantile = [&](double q) {
+      double c = 0.0;
+      for (int k = 0; k < 20; ++k) {
+        double p = dist.hist[static_cast<std::size_t>(k)];
+        if (c + p >= q && p > 0.0) {
+          double frac = (q - c) / p;
+          return 3.0 + 0.2 * (k + frac);
+        }
+        c += p;
       }
-      c += p;
-    }
-    return 7.0;
-  };
-  dist.p16_log10M = quantile(0.16);
-  dist.median_log10M = quantile(0.50);
-  dist.p84_log10M = quantile(0.84);
+      return 7.0;
+    };
+    dist.p16_log10M = quantile(0.16);
+    dist.median_log10M = quantile(0.50);
+    dist.p84_log10M = quantile(0.84);
+  }
   return dist;
+}
+
+struct RefinementSummary {
+  double j_004 = 0.0;
+  double j_002 = 0.0;
+  double j_001 = 0.0;
+  double j_0005 = 0.0;
+  bool monotone = false;
+  double p_obs = 0.0;
+  bool p_obs_valid = false;
+  double j_rich_p1 = 0.0;
+  double safety_factor = 3.0;
+  double u_gci = 0.0;
+  double band_lo = 0.0;
+  double band_hi = 0.0;
+  double env_lo = 0.0;
+  double env_hi = 0.0;
+  double rel_uncert = 0.0;
+};
+
+RefinementSummary eval_jcrit_refinement(const ChemConfig& base_cfg, double T_thresh = 3500.0) {
+  auto run_d = [&](double dl) {
+    ChemConfig c = base_cfg;
+    c.dln_n = dl;
+    return find_J_crit(c, T_thresh);
+  };
+  RefinementSummary s;
+  s.j_004 = run_d(0.04);
+  s.j_002 = run_d(0.02);
+  s.j_001 = run_d(0.01);
+  s.j_0005 = run_d(0.005);
+  s.env_lo = std::min({s.j_004, s.j_002, s.j_001, s.j_0005});
+  s.env_hi = std::max({s.j_004, s.j_002, s.j_001, s.j_0005});
+
+  double d21 = s.j_002 - s.j_001;
+  double d10 = s.j_001 - s.j_0005;
+  s.j_rich_p1 = 2.0 * s.j_0005 - s.j_001;
+  if (d21 * d10 > 0.0 && std::abs(d10) > 0.0) {
+    double ratio = std::abs(d21) / std::abs(d10);
+    s.p_obs = std::log2(ratio);
+    s.p_obs_valid = true;
+    s.monotone = (ratio > 1.0);
+    if (s.monotone) {
+      double p_use = std::clamp(s.p_obs, 0.8, 2.0);
+      s.safety_factor = (s.p_obs >= 0.7 && s.p_obs <= 1.3) ? 1.25 : 3.0;
+      s.u_gci = s.safety_factor * std::abs(d10) / (std::pow(2.0, p_use) - 1.0);
+    } else {
+      s.safety_factor = 3.0;
+      s.u_gci = 3.0 * std::max(std::abs(d10), std::abs(d21));
+    }
+  } else {
+    s.p_obs_valid = false;
+    s.monotone = false;
+    s.safety_factor = 3.0;
+    s.u_gci = 3.0 * std::max(std::abs(d10), std::abs(d21));
+  }
+  s.band_lo = std::max(0.0, s.j_0005 - s.u_gci);
+  s.band_hi = s.j_0005 + s.u_gci;
+  s.rel_uncert = (s.j_0005 > 0.0) ? (s.u_gci / s.j_0005) : 0.0;
+  return s;
 }
 
 std::string fmt(double v, int prec = 8) {
@@ -1364,7 +1520,7 @@ int main(int argc, char** argv) {
   std::ostringstream j;
   j << std::setprecision(10);
   j << "{\n";
-  j << "  \"schema\": \"pc-4037-dcbh-solver/1\",\n";
+  j << "  \"schema\": \"pc-4037-dcbh-solver/2\",\n";
 
   // ---- 1. Cosmology ----
   double sig8_check = 0.0, jac8 = 0.0;
@@ -1469,27 +1625,93 @@ int main(int argc, char** argv) {
   }
   j << "\n  ],\n";
 
-  // ---- 3. One-Zone Convergence Check & Representative Collapse Tracks ----
+  // ---- 3. Four-Level Refinement Study, Hot/Cold Audit & Representative Collapse Tracks ----
   ChemConfig c_conv;
   c_conv.z = 15.0; c_conv.spec = Spectrum::BB_1E5; c_conv.shield = ShieldModel::WHB11; c_conv.dln_n = 0.02;
-  double jc_02 = find_J_crit(c_conv, 3500.0);
-  c_conv.dln_n = 0.01;
-  double jc_01 = find_J_crit(c_conv, 3500.0);
+  RefinementSummary ref_bb1e5_whb11 = eval_jcrit_refinement(c_conv, 3500.0);
+  double jc_02 = ref_bb1e5_whb11.j_002;
+  double jc_01 = ref_bb1e5_whb11.j_001;
   c_conv.J21 = 3.0e4; c_conv.dln_n = 0.02;
   CollapseResult r_02 = run_one_zone(c_conv, false);
   c_conv.dln_n = 0.01;
   CollapseResult r_01 = run_one_zone(c_conv, false);
+  c_conv.dln_n = 0.005;
+  CollapseResult r_005 = run_one_zone(c_conv, false);
 
   j << "  \"one_zone_convergence\": {\n";
+  j << "    \"Jcrit_BB1e5_WHB11_dln004\": " << ref_bb1e5_whb11.j_004 << ",\n";
   j << "    \"Jcrit_BB1e5_WHB11_dln002\": " << jc_02 << ",\n";
   j << "    \"Jcrit_BB1e5_WHB11_dln001\": " << jc_01 << ",\n";
+  j << "    \"Jcrit_BB1e5_WHB11_dln0005\": " << ref_bb1e5_whb11.j_0005 << ",\n";
   j << "    \"Jcrit_rel_diff\": " << std::abs(jc_02 - jc_01) / std::max(1.0e-12, jc_01) << ",\n";
+  j << "    \"Jcrit_fine_rel_diff\": " << std::abs(jc_01 - ref_bb1e5_whb11.j_0005) / std::max(1.0e-12, ref_bb1e5_whb11.j_0005) << ",\n";
+  j << "    \"Jcrit_GCI_uncert\": " << ref_bb1e5_whb11.u_gci << ",\n";
+  j << "    \"Jcrit_band_lo\": " << ref_bb1e5_whb11.band_lo << ",\n";
+  j << "    \"Jcrit_band_hi\": " << ref_bb1e5_whb11.band_hi << ",\n";
   j << "    \"T_1e4_dln002\": " << r_02.T_at_1e4 << ",\n";
   j << "    \"T_1e4_dln001\": " << r_01.T_at_1e4 << ",\n";
-  j << "    \"T_1e4_rel_diff\": " << std::abs(r_02.T_at_1e4 - r_01.T_at_1e4) / r_01.T_at_1e4 << "\n";
+  j << "    \"T_1e4_dln0005\": " << r_005.T_at_1e4 << ",\n";
+  j << "    \"T_1e4_rel_diff\": " << std::abs(r_02.T_at_1e4 - r_01.T_at_1e4) / r_01.T_at_1e4 << ",\n";
+  j << "    \"T_1e4_fine_rel_diff\": " << std::abs(r_01.T_at_1e4 - r_005.T_at_1e4) / r_005.T_at_1e4 << "\n";
   j << "  },\n";
 
-  // Representative tracks for BB_1E5 + WHB11 at z=15
+  auto spec_name = [](Spectrum s) -> std::string {
+    switch (s) {
+      case Spectrum::BB_1E4: return "BB_1e4";
+      case Spectrum::BB_3E4: return "BB_3e4";
+      case Spectrum::BB_1E5: return "BB_1e5";
+      case Spectrum::FLAT:   return "FLAT";
+    }
+    return "UNK";
+  };
+  auto sh_name = [](ShieldModel m) -> std::string {
+    switch (m) {
+      case ShieldModel::WHB11:      return "WHB11";
+      case ShieldModel::DB96:       return "DB96";
+      case ShieldModel::LEGACY_075: return "LEGACY_075";
+      case ShieldModel::NONE:       return "NONE";
+    }
+    return "UNK";
+  };
+
+  // Multi-level refinement uncertainty ranges across spectra and shielding models
+  struct RefCase { Spectrum sp; ShieldModel sm; };
+  std::vector<RefCase> ref_cases = {
+    {Spectrum::BB_1E4, ShieldModel::WHB11},
+    {Spectrum::BB_3E4, ShieldModel::WHB11},
+    {Spectrum::BB_1E5, ShieldModel::WHB11},
+    {Spectrum::FLAT,   ShieldModel::WHB11},
+    {Spectrum::BB_1E5, ShieldModel::DB96},
+    {Spectrum::BB_1E5, ShieldModel::LEGACY_075},
+    {Spectrum::BB_1E5, ShieldModel::NONE}
+  };
+  j << "  \"j_crit_refinement_study\": [\n";
+  for (std::size_t ir = 0; ir < ref_cases.size(); ++ir) {
+    ChemConfig rc;
+    rc.z = 15.0; rc.spec = ref_cases[ir].sp; rc.shield = ref_cases[ir].sm;
+    RefinementSummary rs = (ref_cases[ir].sp == Spectrum::BB_1E5 && ref_cases[ir].sm == ShieldModel::WHB11)
+                           ? ref_bb1e5_whb11 : eval_jcrit_refinement(rc, 3500.0);
+    j << "    {\"spectrum\": \"" << spec_name(rc.spec)
+      << "\", \"shielding\": \"" << sh_name(rc.shield)
+      << "\", \"J_dln004\": " << rs.j_004
+      << ", \"J_dln002\": " << rs.j_002
+      << ", \"J_dln001\": " << rs.j_001
+      << ", \"J_dln0005\": " << rs.j_0005
+      << ", \"monotone_converging\": " << (rs.monotone ? "true" : "false")
+      << ", \"p_obs\": " << (rs.p_obs_valid ? fmt(rs.p_obs, 6) : "null")
+      << ", \"J_rich_p1\": " << rs.j_rich_p1
+      << ", \"safety_factor\": " << rs.safety_factor
+      << ", \"U_GCI\": " << rs.u_gci
+      << ", \"band_lo\": " << rs.band_lo
+      << ", \"band_hi\": " << rs.band_hi
+      << ", \"env_lo\": " << rs.env_lo
+      << ", \"env_hi\": " << rs.env_hi
+      << ", \"rel_uncert\": " << rs.rel_uncert
+      << "}" << (ir + 1 < ref_cases.size() ? "," : "") << "\n";
+  }
+  j << "  ],\n";
+
+  // Representative tracks for BB_1E5 + WHB11 at z=15 (plus refinement-bracket stability check)
   j << "  \"collapse_tracks\": [\n";
   std::vector<std::pair<std::string, double>> track_specs = {
     {"subcritical_J1", 1.0},
@@ -1525,25 +1747,43 @@ int main(int argc, char** argv) {
   }
   j << "  ],\n";
 
+  // Hot/cold classification stability across dln_n in {0.04, 0.02, 0.01, 0.005}
+  const std::vector<double> dln_levels = {0.04, 0.02, 0.01, 0.005};
+  std::vector<std::pair<std::string, double>> hc_specs = track_specs;
+  hc_specs.push_back({"below_GCI_band_lo", ref_bb1e5_whb11.band_lo});
+  hc_specs.push_back({"at_dln002_Jcrit", ref_bb1e5_whb11.j_002});
+  hc_specs.push_back({"at_finest_GCI_band_hi", ref_bb1e5_whb11.band_hi});
+  j << "  \"hot_cold_refinement_audit\": [\n";
+  for (std::size_t it = 0; it < hc_specs.size(); ++it) {
+    double minT_lo = 1.0e9, minT_hi = 0.0;
+    std::vector<bool> h35, h50;
+    for (double dl : dln_levels) {
+      ChemConfig ct;
+      ct.z = 15.0; ct.spec = Spectrum::BB_1E5; ct.shield = ShieldModel::WHB11;
+      ct.J21 = hc_specs[it].second; ct.dln_n = dl;
+      CollapseResult r = run_one_zone(ct, false);
+      minT_lo = std::min(minT_lo, r.min_T_highn);
+      minT_hi = std::max(minT_hi, r.min_T_highn);
+      h35.push_back(r.atomic_cooling_hot);
+      h50.push_back(r.strict_hot_5000);
+    }
+    bool stable35 = std::all_of(h35.begin(), h35.end(), [&](bool v) { return v == h35[0]; });
+    bool stable50 = std::all_of(h50.begin(), h50.end(), [&](bool v) { return v == h50[0]; });
+    j << "    {\"label\": \"" << hc_specs[it].first
+      << "\", \"J21\": " << hc_specs[it].second
+      << ", \"min_T_across_levels_lo\": " << minT_lo
+      << ", \"min_T_across_levels_hi\": " << minT_hi
+      << ", \"hot_3500K_levels\": [";
+    for (std::size_t k = 0; k < h35.size(); ++k) j << (h35[k] ? "true" : "false") << (k + 1 < h35.size() ? "," : "");
+    j << "], \"hot_5000K_levels\": [";
+    for (std::size_t k = 0; k < h50.size(); ++k) j << (h50[k] ? "true" : "false") << (k + 1 < h50.size() ? "," : "");
+    j << "], \"stable_3500K\": " << (stable35 ? "true" : "false")
+      << ", \"stable_5000K\": " << (stable50 ? "true" : "false")
+      << "}" << (it + 1 < hc_specs.size() ? "," : "") << "\n";
+  }
+  j << "  ],\n";
+
   // ---- 4. J_crit Matrix (Spectra x Shielding Models x Criterion) ----
-  auto spec_name = [](Spectrum s) -> std::string {
-    switch (s) {
-      case Spectrum::BB_1E4: return "BB_1e4";
-      case Spectrum::BB_3E4: return "BB_3e4";
-      case Spectrum::BB_1E5: return "BB_1e5";
-      case Spectrum::FLAT:   return "FLAT";
-    }
-    return "UNK";
-  };
-  auto sh_name = [](ShieldModel m) -> std::string {
-    switch (m) {
-      case ShieldModel::WHB11:      return "WHB11";
-      case ShieldModel::DB96:       return "DB96";
-      case ShieldModel::LEGACY_075: return "LEGACY_075";
-      case ShieldModel::NONE:       return "NONE";
-    }
-    return "UNK";
-  };
 
   j << "  \"j_crit_matrix\": [\n";
   bool first_jc = true;
@@ -1579,16 +1819,24 @@ int main(int argc, char** argv) {
   }
   j << "  ],\n";
 
-  // ---- 5. Spectrum-independent critical curve (k_LW, k_H-) (WHB17 comparison) ----
+  // ---- 5. Spectrum-independent critical curve (k_LW, k_H-) (model comparison vs WHB17 Eq.8) ----
   const std::vector<double> kHm_grid = {
     0.0, 1.0e-8, 3.0e-8, 1.0e-7, 3.0e-7, 1.0e-6, 1.6e-6, 2.0e-6, 3.0e-6, 5.0e-6, 1.0e-5, 3.0e-5
   };
+  double klw0_04 = 0.0, klw0_02 = 0.0, klw0_01 = 0.0, klw0_005 = 0.0;
+  {
+    ChemConfig cr; cr.z = 15.0; cr.shield = ShieldModel::WHB11; cr.col_factor = 0.25;
+    cr.dln_n = 0.04;  klw0_04 = find_kLW_crit(cr, 0.0, 3500.0);
+    cr.dln_n = 0.02;  klw0_02 = find_kLW_crit(cr, 0.0, 3500.0);
+    cr.dln_n = 0.01;  klw0_01 = find_kLW_crit(cr, 0.0, 3500.0);
+    cr.dln_n = 0.005; klw0_005 = find_kLW_crit(cr, 0.0, 3500.0);
+  }
   j << "  \"critical_curve_kLW_kHm\": [\n";
   for (std::size_t i = 0; i < kHm_grid.size(); ++i) {
     double khm = kHm_grid[i];
     ChemConfig c;
     c.z = 15.0; c.shield = ShieldModel::WHB11; c.col_factor = 0.25;
-    double klw_num = find_kLW_crit(c, khm, 3500.0);
+    double klw_num = (i == 0) ? klw0_02 : find_kLW_crit(c, khm, 3500.0);
     // WHB17 Eq.(8): 10^(-9.05) / (1 + kHm/1.6e-6)^0.3 * exp(-0.95 * kHm / 1.6e-6)
     double klw_whb17 = std::pow(10.0, -9.05) / std::pow(1.0 + khm / 1.6e-6, 0.3)
                        * std::exp(-0.95 * khm / 1.6e-6);
@@ -1599,6 +1847,25 @@ int main(int argc, char** argv) {
       << "}" << (i + 1 < kHm_grid.size() ? "," : "") << "\n";
   }
   j << "  ],\n";
+  {
+    double klw_whb0 = std::pow(10.0, -9.05);
+    double d10 = std::abs(klw0_01 - klw0_005);
+    double d21 = std::abs(klw0_02 - klw0_01);
+    double u_klw0 = (d21 > d10 && (klw0_02 - klw0_01) * (klw0_01 - klw0_005) > 0.0)
+                    ? (1.25 * d10) : (3.0 * std::max(d10, d21));
+    j << "  \"whb17_model_comparison\": {\n";
+    j << "    \"k_LW_crit_kHm0_dln004\": " << klw0_04 << ",\n";
+    j << "    \"k_LW_crit_kHm0_dln002\": " << klw0_02 << ",\n";
+    j << "    \"k_LW_crit_kHm0_dln001\": " << klw0_01 << ",\n";
+    j << "    \"k_LW_crit_kHm0_dln0005\": " << klw0_005 << ",\n";
+    j << "    \"k_LW_crit_kHm0_WHB17_eq8\": " << klw_whb0 << ",\n";
+    j << "    \"ratio_dln002\": " << (klw0_02 / klw_whb0) << ",\n";
+    j << "    \"ratio_dln0005\": " << (klw0_005 / klw_whb0) << ",\n";
+    j << "    \"ratio_band_lo\": " << (std::max(0.0, klw0_005 - u_klw0) / klw_whb0) << ",\n";
+    j << "    \"ratio_band_hi\": " << ((klw0_005 + u_klw0) / klw_whb0) << ",\n";
+    j << "    \"interpretation\": \"Model-to-model comparison between distinct one-zone setups (not an isolated test of a single chemistry-rate update): WHB17 differs simultaneously in species (9 incl. He/He+/He++ vs H+neutral-He), collapse background (top-hat DM z_ta=17 vs gas-only free-fall), integrator (lsodar vs exponential-Euler splitting), and rate/cooling prescriptions (Kreckel+10, Stenrup+09, Lenzuni+91, Glover 2015a/b vs SBH10 Appendix A, Galli & Palla 1998, Ripamonti & Abel 2004).\"\n";
+    j << "  },\n";
+  }
 
   // ---- 6. Dynamical Heating Ablation (Wise et al. 2019) ----
   const std::vector<double> adyn_grid = {0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0};
@@ -1619,7 +1886,7 @@ int main(int argc, char** argv) {
   }
   j << "  ],\n";
 
-  // ---- 7. Metallicity & Dust Cooling Ablation ----
+  // ---- 7. Metallicity & Dust Cooling Ablation (with refinement hot/cold stability) ----
   const std::vector<double> Z_grid = {0.0, 1.0e-5, 3.0e-5, 1.0e-4, 3.0e-4, 1.0e-3, 3.0e-3, 1.0e-2};
   j << "  \"metallicity_ablation\": [\n";
   for (std::size_t i = 0; i < Z_grid.size(); ++i) {
@@ -1629,12 +1896,33 @@ int main(int argc, char** argv) {
     cd = cg; cd.include_dust = true;
     CollapseResult rg = run_one_zone(cg, false);
     CollapseResult rd = run_one_zone(cd, false);
+    double g_minT_lo = rg.min_T_highn, g_minT_hi = rg.min_T_highn;
+    double d_minT_lo = rd.min_T_highn, d_minT_hi = rd.min_T_highn;
+    bool g_stable = true, d_stable = true;
+    for (double dl : dln_levels) {
+      ChemConfig cg2 = cg, cd2 = cd;
+      cg2.dln_n = dl; cd2.dln_n = dl;
+      CollapseResult rg2 = run_one_zone(cg2, false);
+      CollapseResult rd2 = run_one_zone(cd2, false);
+      g_minT_lo = std::min(g_minT_lo, rg2.min_T_highn);
+      g_minT_hi = std::max(g_minT_hi, rg2.min_T_highn);
+      d_minT_lo = std::min(d_minT_lo, rd2.min_T_highn);
+      d_minT_hi = std::max(d_minT_hi, rd2.min_T_highn);
+      if (rg2.atomic_cooling_hot != rg.atomic_cooling_hot) g_stable = false;
+      if (rd2.atomic_cooling_hot != rd.atomic_cooling_hot) d_stable = false;
+    }
     j << "    {\"Z_Zsun\": " << Z_grid[i]
       << ", \"min_T_gas_only\": " << rg.min_T_highn
       << ", \"min_T_with_dust\": " << rd.min_T_highn
       << ", \"T_1e4_with_dust\": " << rd.T_at_1e4
       << ", \"hot_gas_only\": " << (rg.atomic_cooling_hot ? "true" : "false")
       << ", \"hot_with_dust\": " << (rd.atomic_cooling_hot ? "true" : "false")
+      << ", \"min_T_gas_only_ref_lo\": " << g_minT_lo
+      << ", \"min_T_gas_only_ref_hi\": " << g_minT_hi
+      << ", \"min_T_with_dust_ref_lo\": " << d_minT_lo
+      << ", \"min_T_with_dust_ref_hi\": " << d_minT_hi
+      << ", \"hot_gas_only_ref_stable\": " << (g_stable ? "true" : "false")
+      << ", \"hot_with_dust_ref_stable\": " << (d_stable ? "true" : "false")
       << "}" << (i + 1 < Z_grid.size() ? "," : "") << "\n";
   }
   j << "  ],\n";
@@ -1674,66 +1962,136 @@ int main(int argc, char** argv) {
   }
   j << "  ],\n";
 
-  // ---- 9. Cosmic DCBH Number Density n_DCBH(z) (DFM14 Framework) ----
+  // ---- 9. Eligible Candidate-Halo Snapshots (DFM14, common time t_eval = t_ff(z)) ----
   ChemConfig c_fid4;
   c_fid4.z = 15.0; c_fid4.spec = Spectrum::BB_1E4; c_fid4.shield = ShieldModel::WHB11;
   double Jc_BB1e4 = find_J_crit(c_fid4, 3500.0);
-  // Note: optimistic uses J_crit = max(100, Jc_BB1e4) matching DFM14 scenario (v) J_crit=100;
-  // pessimistic uses J_crit = 1000 matching hard-spectrum/high-J_crit bracket.
+  ChemConfig c_fid4_dyn = c_fid4; c_fid4_dyn.alpha_dyn = 1.0;
+  double Jc_BB1e4_adyn1 = find_J_crit(c_fid4_dyn, 3500.0);
+  double Jc_BB1e5 = jc_02;
+
+  // All scenarios enforce a common evaluation time t_rad = t_wind = t_ff(z) so that
+  // J_LW(t) >= J_crit and r > r_s(t) hold simultaneously for all t in [0, t_ff(z)].
+  // Scenarios labeled "computed_*" feed the solver's own J_crit threshold directly;
+  // "ref_*" keep fixed literature benchmark J_crit values for comparison.
+  // No ad-hoc additive dyn_boost is used; dynamical heating enters via computed Jc_BB1e4_adyn1.
   std::vector<DFMScenario> scenarios = {
-    {"optimistic_J100_lowwind", std::max(100.0, Jc_BB1e4), 1.0, 0.05, 0.5, 1.0, 0.3, 0.0},
-    {"fiducial_DFM14_J300",     300.0,                    1.0, 0.05, 1.0, 1.0, 0.1, 0.0},
-    {"fiducial_no_winds",       300.0,                    1.0, 0.05, 0.0, 1.0, 0.1, 0.0},
-    {"pessimistic_J1000_fesc05",1000.0,                   0.5, 0.05, 1.5, 1.0, 0.1, 0.0},
-    {"dyn_heat_assisted_1e-4",  300.0,                    1.0, 0.05, 1.0, 1.0, 0.1, 1.0e-4}
+    {"computed_BB1e4_WHB11_lowwind", "computed_BB1e4_WHB11",       Jc_BB1e4,       1.0, 0.05, 0.5, 1.0, 0.3},
+    {"computed_BB1e4_WHB11_fidwind", "computed_BB1e4_WHB11",       Jc_BB1e4,       1.0, 0.05, 1.0, 1.0, 0.1},
+    {"computed_BB1e4_WHB11_nowind",  "computed_BB1e4_WHB11",       Jc_BB1e4,       1.0, 0.05, 0.0, 1.0, 0.1},
+    {"computed_BB1e4_adyn1_fidwind", "computed_BB1e4_WHB11_adyn1", Jc_BB1e4_adyn1, 1.0, 0.05, 1.0, 1.0, 0.1},
+    {"computed_BB1e5_WHB11_fidwind", "computed_BB1e5_WHB11",       Jc_BB1e5,       1.0, 0.05, 1.0, 1.0, 0.1},
+    {"ref_DFM14_J300_fidwind",       "fixed_DFM14_benchmark",      300.0,          1.0, 0.05, 1.0, 1.0, 0.1},
+    {"ref_DFM14_J300_nowind",        "fixed_DFM14_benchmark",      300.0,          1.0, 0.05, 0.0, 1.0, 0.1},
+    {"ref_pessimistic_J1000_fesc05", "fixed_pessimistic_bracket",  1000.0,         0.5, 0.05, 1.5, 1.0, 0.1}
   };
   const std::vector<double> z_dcbh = {8, 10, 12, 14, 15, 16, 18, 20, 22, 25};
-  j << "  \"n_dcbh_scenarios\": [\n";
+  j << "  \"n_candidate_snapshot_meta\": {\n";
+  j << "    \"time_history\": \"common t_rad = t_wind = t_ff(z) (DFM14 Eqs. 5-8); guarantees J_LW(t)>=J_crit and r>r_s(t) for all t in [0, t_ff(z)]\",\n";
+  j << "    \"M_neighbor_max_Msun\": 1.0e14,\n";
+  j << "    \"P_gen_approx\": \"DFM14 Eq.(16): evaluated at M_4(z) inside Eq.(15) mass integral\",\n";
+  j << "    \"luminosity_scatter\": \"sigma_LW = 0 (deterministic mean Eq.6 luminosity, single-neighbor criterion; lower than DFM14 Fig.4 which adds sigma_LW=0.4 dex scatter and multi-neighbor summation)\",\n";
+  j << "    \"interpretation\": \"Instantaneous eligible candidate-halo snapshot number densities at redshift z (cMpc^-3), NOT cumulative merger-tree BH remnant densities.\"\n";
+  j << "  },\n";
+  j << "  \"n_dcbh_candidate_snapshots\": [\n";
   for (std::size_t is = 0; is < scenarios.size(); ++is) {
     const auto& sc = scenarios[is];
     j << "    {\"scenario\": \"" << sc.name
+      << "\", \"threshold_source\": \"" << sc.threshold_source
       << "\", \"J_crit\": " << sc.J_crit
       << ", \"f_esc_LW\": " << sc.f_esc_LW
       << ", \"wind_scale\": " << sc.wind_scale
-      << ", \"dyn_boost\": " << sc.dyn_boost
       << ", \"curve\": [\n";
     for (std::size_t iz = 0; iz < z_dcbh.size(); ++iz) {
-      DFMResult dr = eval_dfm_redshift(cosmo, z_dcbh[iz], sc);
-      j << "      {\"z\": " << z_dcbh[iz]
+      double z = z_dcbh[iz];
+      double t_ff = halo_t_ff_Myr(cosmo, z);
+      DFMResult dr = eval_dfm_redshift(cosmo, z, sc, t_ff, t_ff, 1.0e14);
+      j << "      {\"z\": " << z
+        << ", \"t_common_Myr\": " << dr.t_rad_Myr
         << ", \"M4_Msun\": " << dr.M4_Msun
         << ", \"n_ACH_ST\": " << dr.n_ACH_ST
-        << ", \"lam_LW\": " << dr.lam_LW
-        << ", \"lam_pollute\": " << dr.lam_pollute
-        << ", \"P_LW\": " << dr.P_LW
-        << ", \"P_clean_wind\": " << dr.P_clean_wind
-        << ", \"P_gen\": " << dr.P_gen
-        << ", \"n_DCBH_cMpc3\": " << dr.n_DCBH_cMpc3
+        << ", \"lam_LW_M4\": " << dr.lam_LW_M4
+        << ", \"lam_pollute_M4\": " << dr.lam_pollute_M4
+        << ", \"P_LW_M4\": " << dr.P_LW_M4
+        << ", \"P_clean_wind_M4\": " << dr.P_clean_wind_M4
+        << ", \"P_gen_M4\": " << dr.P_gen_M4
+        << ", \"n_cand_eq16_M4_cMpc3\": " << dr.n_cand_eq16_M4_cMpc3
+        << ", \"n_cand_snapshot_cMpc3\": " << dr.n_cand_snapshot_cMpc3
         << "}" << (iz + 1 < z_dcbh.size() ? "," : "") << "\n";
     }
     j << "    ]}" << (is + 1 < scenarios.size() ? "," : "") << "\n";
   }
   j << "  ],\n";
 
-  // ---- 10. Birth-Mass Distribution P(M_seed | z) (0.2 dex bins, 10^3-10^7 Msun) ----
+  // Common-time-history sensitivity check & M_max truncation audit (ref_DFM14_J300_fidwind)
+  const DFMScenario sc_ref300 = scenarios[5]; // ref_DFM14_J300_fidwind
+  const std::vector<double> z_sens = {10.0, 15.0, 20.0, 25.0};
+  j << "  \"common_time_history_comparison\": [\n";
+  for (std::size_t iz = 0; iz < z_sens.size(); ++iz) {
+    double z = z_sens[iz];
+    double t_ff = halo_t_ff_Myr(cosmo, z);
+    DFMResult r_tff = eval_dfm_redshift(cosmo, z, sc_ref300, t_ff, t_ff, 1.0e14);
+    DFMResult r_t10 = eval_dfm_redshift(cosmo, z, sc_ref300, 10.0, 10.0, 1.0e14);
+    DFMResult r_t4  = eval_dfm_redshift(cosmo, z, sc_ref300, 4.0,  4.0,  1.0e14);
+    DFMResult r_mis = eval_dfm_redshift(cosmo, z, sc_ref300, 10.0, t_ff, 1.0e14);
+    DFMResult r_m11 = eval_dfm_redshift(cosmo, z, sc_ref300, t_ff, t_ff, 1.0e11);
+    DFMResult r_m13 = eval_dfm_redshift(cosmo, z, sc_ref300, t_ff, t_ff, 1.0e13);
+    j << "    {\"z\": " << z
+      << ", \"t_ff_Myr\": " << t_ff
+      << ", \"common_tff_cMpc3\": " << r_tff.n_cand_snapshot_cMpc3
+      << ", \"common_t10Myr_unrecal_cMpc3\": " << r_t10.n_cand_snapshot_cMpc3
+      << ", \"common_t4Myr_unrecal_cMpc3\": " << r_t4.n_cand_snapshot_cMpc3
+      << ", \"superseded_mismatched_t10_tff_cMpc3\": " << r_mis.n_cand_snapshot_cMpc3
+      << ", \"common_tff_Mmax1e11_cMpc3\": " << r_m11.n_cand_snapshot_cMpc3
+      << ", \"common_tff_Mmax1e13_cMpc3\": " << r_m13.n_cand_snapshot_cMpc3
+      << "}" << (iz + 1 < z_sens.size() ? "," : "") << "\n";
+  }
+  j << "  ],\n";
+
+  // ---- 10. Conditional Capped Seed-Mass Illustrations (0.2 dex bins, 10^3-10^7 Msun) ----
+  // Explicitly conditional on the assumed hot track T_eq(10^4 cm^-3), f_acc, t_KH = 2 Myr,
+  // and Bullock+01 spin-inflow mapping. Primary entries weight by ST HMF * P_cand(M_h, z)
+  // using computed BB_1e4/WHB11 thresholds at common t_ff(z); unweighted ST-prior entries
+  // are reported alongside for direct comparison.
   double T_eq_hot = r_02.T_at_1e4;
-  j << "  \"seed_mass_distributions\": [\n";
-  struct SMConfig { std::string label; double z; double f_acc; bool gr_cap; };
+  const DFMScenario sc_w = scenarios[1]; // computed_BB1e4_WHB11_fidwind
+  j << "  \"seed_mass_conditional_meta\": {\n";
+  j << "    \"T_eq_source\": \"BB_1e5, WHB11, J21=3e4, z=15, dln_n=0.02 at n_H=1e4 cm^-3\",\n";
+  j << "    \"T_eq_1e4_K\": " << T_eq_hot << ",\n";
+  j << "    \"t_KH_yr\": 2000000.0,\n";
+  j << "    \"weighting_scenario\": \"computed_BB1e4_WHB11_fidwind (common t_rad=t_wind=t_ff(z))\",\n";
+  j << "    \"interpretation\": \"Separate illustrations conditional on the assumed hot track, f_acc, t_KH, spin-inflow scaling, and halo weights (NOT unconditional cosmological P(M_seed|z) predictions).\"\n";
+  j << "  },\n";
+  j << "  \"seed_mass_conditional_illustrations\": [\n";
+  struct SMConfig { std::string label; double z; double f_acc; bool gr_cap; bool weight_pcand; };
   std::vector<SMConfig> sm_cfgs = {
-    {"z10_facc10_GRcap",    10.0, 10.0, true},
-    {"z15_facc10_GRcap",    15.0, 10.0, true},
-    {"z20_facc10_GRcap",    20.0, 10.0, true},
-    {"z15_facc1_GRcap",     15.0,  1.0, true},
-    {"z15_facc47_GRcap",    15.0, 46.9, true},
-    {"z15_facc10_noGRcap",  15.0, 10.0, false}
+    {"z10_facc10_GRcap_Pcand",   10.0, 10.0, true,  true},
+    {"z15_facc10_GRcap_Pcand",   15.0, 10.0, true,  true},
+    {"z20_facc10_GRcap_Pcand",   20.0, 10.0, true,  true},
+    {"z15_facc1_GRcap_Pcand",    15.0,  1.0, true,  true},
+    {"z15_facc47_GRcap_Pcand",   15.0, 46.9, true,  true},
+    {"z15_facc10_noGRcap_Pcand", 15.0, 10.0, false, true},
+    {"z15_facc10_GRcap_STonly",  15.0, 10.0, true,  false},
+    {"z15_facc10_noGRcap_STonly",15.0, 10.0, false, false}
   };
   for (std::size_t i = 0; i < sm_cfgs.size(); ++i) {
     const auto& sc = sm_cfgs[i];
-    SeedMassDist d = compute_seed_mass_dist(cosmo, sc.z, T_eq_hot, sc.f_acc, sc.gr_cap);
+    SeedMassDist d;
+    if (sc.weight_pcand) {
+      double t_ff = halo_t_ff_Myr(cosmo, sc.z);
+      DFMNeighborTable tab = build_dfm_neighbor_table(cosmo, sc.z, sc_w, t_ff, t_ff, 1.0e14);
+      d = compute_seed_mass_dist(cosmo, sc.z, T_eq_hot, sc.f_acc, sc.gr_cap, &tab);
+    } else {
+      d = compute_seed_mass_dist(cosmo, sc.z, T_eq_hot, sc.f_acc, sc.gr_cap, nullptr);
+    }
     j << "    {\"label\": \"" << sc.label
       << "\", \"z\": " << sc.z
       << ", \"f_acc\": " << sc.f_acc
       << ", \"T_eq_1e4_K\": " << T_eq_hot
       << ", \"gr_cap\": " << (sc.gr_cap ? "true" : "false")
+      << ", \"weight_mode\": \"" << (sc.weight_pcand ? "ST_x_Pcand_computed_BB1e4" : "ST_halo_prior_only")
+      << "\", \"has_nonzero_weight\": " << (d.has_nonzero_weight ? "true" : "false")
+      << ", \"total_weight_cMpc3\": " << d.total_weight_cMpc3
       << ", \"frac_below_1e4\": " << d.frac_below_1e4
       << ", \"frac_1e4_1e6\": " << d.frac_1e4_1e6
       << ", \"frac_above_1e6\": " << d.frac_above_1e6

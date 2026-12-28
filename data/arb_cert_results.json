@@ -7,6 +7,7 @@
     "M_min_1e4K_Msun": "4.388e-10",
     "hmf_mass_frac_PS_1em6_1e16": 0.910336,
     "hmf_mass_frac_ST_1em6_1e16": 0.725554,
+    "one_zone_Jcrit_fine_rel_err": "2.673e-02",
     "one_zone_Jcrit_step_halving_rel_err": "5.345e-02",
     "one_zone_T1e4_step_halving_rel_err": "1.240e-03",
     "sigma_8_abs_err": "0.000e+00",
